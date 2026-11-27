@@ -16,7 +16,7 @@ import shutil
 import tempfile
 import uuid
 
-from plm.core.generator import rtl, tb
+from plm.core.generator import rtl, tb, sdc, clock_diagram
 from plm.core.locking import workspace_lock
 from plm.core.naming import GenerationNames
 from plm.core.plan import GenerationPlan, MANIFEST_SCHEMA_VERSION
@@ -25,7 +25,8 @@ from plm.core.validation import ValidationError, ValidationIssue
 from plm.core.verible import format_sv
 
 
-OUTPUT_DIRS = ("rtl", "tb")
+OUTPUT_DIRS = ("rtl", "tb", "sdc", "docs")
+INSTALL_DIRS = OUTPUT_DIRS + ("filelists",)
 MANIFEST_NAME = "manifest.json"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -52,15 +53,24 @@ def _write_manifest(plan, directory, kind):
     directory = Path(directory)
     manifest = plan.manifest_base()
     manifest["output"] = kind
+    managed = ({"clock_tree.svg", *(f"clock_mode{mode}.svg" for mode in plan.modes)} if kind == "docs" else None)
     manifest["files"] = {
         path.relative_to(directory).as_posix(): _file_hash(path)
         for path in _output_files(directory)
+        if managed is None or path.relative_to(directory).as_posix() in managed
     }
+    if kind == "rtl":
+        manifest["filelist_sha256"] = _file_hash(directory.parent / "filelists/flist.f")
     _write_text(
-        directory / MANIFEST_NAME,
+        manifest_path(directory.parent, kind),
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
     )
     return manifest
+
+
+def manifest_path(workspace, kind):
+    """Keep generation metadata outside the RTL source directory."""
+    return Path(workspace) / "filelists" / f"{kind}-manifest.json"
 
 
 def _manifest_shape_issues(manifest, kind):
@@ -121,7 +131,6 @@ def _self_check_output_set(plan, workspace):
     names = GenerationNames.from_options(plan.options)
     required = {
         "rtl": {
-            "flist.f",
             "src/pipe_lane_signal_pkg.sv",
             "src/pipe_lane_mode_dec.sv",
             "src/pipe_lane_sel_gen.sv",
@@ -133,7 +142,10 @@ def _self_check_output_set(plan, workspace):
             "src/pipe_lane_mapper_connection.sv",
         },
         "tb": {"tb_pipe_lane_mapper.sv"},
+        "sdc": {"pipe_lane_mapper.sdc", "README.txt"},
+        "docs": {"clock_tree.svg"},
     }
+    required["docs"].update(f"clock_mode{mode}.svg" for mode in plan.modes)
     required = {
         kind: {str(PurePosixPath(path).with_name(names.file(PurePosixPath(path).name)))
                if path.endswith(".sv") else path for path in paths}
@@ -142,9 +154,9 @@ def _self_check_output_set(plan, workspace):
     manifests = {}
     for kind in OUTPUT_DIRS:
         directory = workspace / kind
-        manifest_path = directory / MANIFEST_NAME
+        metadata_path = manifest_path(workspace, kind)
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = json.loads(metadata_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             issues.append(ValidationIssue("output", f"{kind}: unreadable manifest: {error}"))
             continue
@@ -159,6 +171,10 @@ def _self_check_output_set(plan, workspace):
                     ValidationIssue("output", f"{kind}: manifest {field} mismatch")
                 )
         listed = manifest.get("files", {})
+        if kind == "rtl":
+            filelist = workspace / "filelists/flist.f"
+            if not filelist.is_file() or _file_hash(filelist) != manifest.get("filelist_sha256"):
+                issues.append(ValidationIssue("output", "filelists/flist.f is missing or modified"))
         missing = required[kind] - set(listed)
         for name in sorted(missing):
             issues.append(ValidationIssue("output", f"{kind}: missing expected file {name}"))
@@ -199,7 +215,7 @@ def _self_check_output_set(plan, workspace):
     if testbench.is_file() and f"module {names.identifier('tb_pipe_lane_mapper')};" not in testbench.read_text(encoding="utf-8"):
         issues.append(ValidationIssue("output", "testbench module declaration is missing"))
 
-    flist = workspace / "rtl" / "flist.f"
+    flist = workspace / "filelists" / "flist.f"
     if flist.is_file():
         entries = {
             line.strip()
@@ -207,14 +223,18 @@ def _self_check_output_set(plan, workspace):
             if line.strip() and not line.lstrip().startswith(("//", "+"))
         }
         for name in sorted(entries):
-            if not (workspace / "rtl" / name).is_file():
+            if not (flist.parent / name).is_file():
                 issues.append(ValidationIssue("output", f"flist.f references missing file {name}"))
         generated_sv = {
-            path.relative_to(workspace / "rtl").as_posix()
+            path.resolve()
             for path in (workspace / "rtl").rglob("*.sv")
         }
-        for name in sorted(generated_sv - entries):
+        referenced = {(flist.parent / name).resolve() for name in entries}
+        for name in sorted(generated_sv - referenced):
             issues.append(ValidationIssue("output", f"flist.f omits SystemVerilog file {name}"))
+    for path in (workspace / "rtl").rglob("*"):
+        if path.is_file() and path.suffix != ".sv":
+            issues.append(ValidationIssue("output", f"non-RTL file in rtl/: {path.name}"))
 
     placeholder = re.compile(r"\{\{[^{}]+\}\}|@@[A-Za-z_][A-Za-z0-9_]*@@")
     for kind in OUTPUT_DIRS:
@@ -233,13 +253,13 @@ def _self_check_output_set(plan, workspace):
 
 
 def read_manifests(workspace):
-    """Return both output manifests, or an empty mapping if either is invalid."""
+    """Return all output manifests, or an empty mapping if any is invalid."""
     workspace = Path(workspace)
     manifests = {}
     try:
         for kind in OUTPUT_DIRS:
             manifest = json.loads(
-                (workspace / kind / MANIFEST_NAME).read_text(encoding="utf-8")
+                manifest_path(workspace, kind).read_text(encoding="utf-8")
             )
             if _manifest_shape_issues(manifest, kind):
                 return {}
@@ -250,7 +270,7 @@ def read_manifests(workspace):
 
 
 def output_set_matches_plan(plan, workspace, *, verify_files=False):
-    """Tell callers whether the installed RTL/TB set belongs to ``plan``.
+    """Tell callers whether the installed RTL/TB/SDC set belongs to ``plan``.
 
     UI freshness checks only need the matched generation keys. Generation uses
     ``verify_files=True`` so a missing or edited output is repaired rather than
@@ -301,20 +321,20 @@ def _commit_output_set(staged, workspace):
 
 
 def _commit_locked_output_set(staged, workspace):
-    """Install RTL and TB together, restoring both if either swap fails."""
+    """Install RTL, TB and SDC together, restoring all if any swap fails."""
     staged = Path(staged)
     workspace = Path(workspace)
     token = uuid.uuid4().hex
     backups = {}
     installed = []
     try:
-        for name in OUTPUT_DIRS:
+        for name in INSTALL_DIRS:
             destination = workspace / name
             if destination.exists():
                 backup = workspace / f".{name}-backup-{token}"
                 os.replace(destination, backup)
                 backups[name] = backup
-        for name in OUTPUT_DIRS:
+        for name in INSTALL_DIRS:
             source = staged / name
             if not source.is_dir():
                 raise RuntimeError(f"staged output is missing {name}/")
@@ -335,7 +355,7 @@ def _commit_locked_output_set(staged, workspace):
 
 def _export_rtl_into(plan, out_dir, *, display_out=None, log=None):
     """Write the full RTL output for plan into out_dir (a <set>/rtl/
-    directory): a common/ snapshot, src/*.sv, flist.f."""
+    directory): only common/*.sv and src/*.sv."""
     log = log or print
     options = plan.options
     names = GenerationNames.from_options(options)
@@ -400,16 +420,13 @@ def _export_rtl_into(plan, out_dir, *, display_out=None, log=None):
             plan, options.pclk_mode, options.dpr, sel_mode=options.sel_mode,
             bus_type=options.bus_type,
         ),
-        out_dir / "flist.f": rtl.gen_filelist(plan),
     }
     for p, c in files.items():
-        if p.suffix == ".sv":
-            p = p.with_name(names.file(p.name))
-            c = format_sv(names.sv_source(c), options.verible_path, options.verible_flags)
-        else:
-            c = names.filelist(c)
+        p = p.with_name(names.file(p.name))
+        c = format_sv(names.sv_source(c), options.verible_path, options.verible_flags)
         _write_text(p, c)
         log(f"  generated {shown_out / p.relative_to(out_dir)}")
+
 
 
 
@@ -441,13 +458,13 @@ def _export_tb_into(plan, out_rtl, *, display_tb=None, log=None):
     log(f"  generated {shown_tb / tb_file.name}")
 
 def export_all(plan, out_rtl, *, log=None):
-    """Generate and install a checked RTL/TB set under the workspace lock."""
+    """Generate and install a checked RTL/TB/SDC set under the workspace lock."""
     with workspace_lock(Path(out_rtl).parent):
         return _export_all(plan, out_rtl, log=log)
 
 
 def _export_all(plan, out_rtl, *, log=None):
-    """Generate, self-check and atomically install one matched RTL/TB set.
+    """Generate, self-check and atomically install one matched RTL/TB/SDC set.
 
     ``log`` receives each progress line (default: print). Callers running in
     a worker thread pass their own sink instead of redirecting sys.stdout,
@@ -469,14 +486,49 @@ def _export_all(plan, out_rtl, *, log=None):
             plan, staged / "rtl",
             display_tb=workspace / "tb", log=log,
         )
-        rtl_manifest = _write_manifest(plan, staged / "rtl", "rtl")
-        tb_manifest = _write_manifest(plan, staged / "tb", "tb")
+        sdc_dir = staged / "sdc"
+        sdc_dir.mkdir()
+        log(f"SDC   : {workspace / 'sdc'}")
+        for filename, content in sdc.generation_files(plan).items():
+            _write_text(sdc_dir / filename, content)
+            log(f"  generated {workspace / 'sdc' / filename}")
+        filelists = staged / "filelists"
+        filelists.mkdir()
+        _write_text(filelists / "flist.f", GenerationNames.from_options(options).filelist(rtl.gen_filelist(plan)))
+        log(f"FLIST : {workspace / 'filelists/flist.f'}")
+        docs = staged / "docs"
+        # Project docs may contain hand-written material. Preserve it while
+        # replacing only the diagrams owned by this generator's prior manifest.
+        if (workspace / "docs").is_dir():
+            shutil.copytree(workspace / "docs", docs, symlinks=True)
+            try:
+                previous = json.loads(manifest_path(workspace, "docs").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                previous = None
+            if isinstance(previous, dict) and not _manifest_shape_issues(previous, "docs"):
+                for name in previous["files"]:
+                    path = docs / name
+                    if path.is_file() or path.is_symlink():
+                        path.unlink()
+        else:
+            docs.mkdir()
+        legacy_docs = workspace / "rtl/docs"
+        if legacy_docs.is_dir() and not legacy_docs.is_symlink():
+            for png in legacy_docs.glob("*.png"):
+                if png.is_file() and not png.is_symlink() and not (docs / png.name).exists():
+                    shutil.copy2(png, docs / png.name)
+        for filename, content in clock_diagram.generation_files(plan).items():
+            if (docs / filename).is_symlink():
+                (docs / filename).unlink()
+            _write_text(docs / filename, content)
+            log(f"  generated {workspace / 'docs' / filename}")
+        manifests = {kind: _write_manifest(plan, staged / kind, kind) for kind in OUTPUT_DIRS}
         _self_check_output_set(plan, staged)
         if not options.quiet:
             log("")
             log(plan.report())
         _commit_output_set(staged, workspace)
-        return {"rtl": rtl_manifest, "tb": tb_manifest}
+        return manifests
     finally:
         if staged.exists():
             shutil.rmtree(staged, ignore_errors=True)

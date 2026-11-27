@@ -3,8 +3,6 @@ import contextlib
 import io
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import tempfile
 import unittest
 
@@ -15,6 +13,7 @@ from plm.core.model import Config
 from plm.core.naming import GenerationNames
 from plm.core.plan import GenerationPlan
 
+from rtl_sim_support import run_vcs
 from sample_data import sample_config
 
 
@@ -119,10 +118,8 @@ class DprClockTests(unittest.TestCase):
         return config
 
     @unittest.skipUnless(os.environ.get("PLM_RUN_RTL_SIM") == "1",
-                         "set PLM_RUN_RTL_SIM=1 to run Verilator")
-    def test_generated_rtl_verilator_simulation(self):
-        simulator = os.environ.get("PLM_VERILATOR") or shutil.which("verilator")
-        self.assertTrue(simulator, "Verilator is required for requested simulation")
+                         "set PLM_RUN_RTL_SIM=1 to run VCS")
+    def test_generated_rtl_vcs_simulation(self):
         for mode, dpr in (
             ("pclk_as_phy_input", True),
             ("pclk_as_phy_input", False),
@@ -142,31 +139,8 @@ class DprClockTests(unittest.TestCase):
                 plan = GenerationPlan.build(config, options)
                 with contextlib.redirect_stdout(io.StringIO()):
                     exporter.export_all(plan, out)
-                build = subprocess.run(
-                    [simulator, "--binary", "--timing", "-j", "0", "-Wno-fatal",
-                     "-CFLAGS", "-std=c++20",
-                     "--top-module", "tb_pipe_lane_mapper", "-f", "flist.f",
-                     "../tb/tb_pipe_lane_mapper.sv"],
-                    cwd=out, capture_output=True, text=True, timeout=180,
-                )
-                self.assertEqual(
-                    build.returncode,
-                    0,
-                    build.stdout[-4000:] + build.stderr[-4000:],
-                )
-                executable = out / "obj_dir" / (
-                    "Vtb_pipe_lane_mapper.exe" if os.name == "nt" else "Vtb_pipe_lane_mapper"
-                )
-                run = subprocess.run(
-                    [str(executable)],
-                    cwd=out,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                transcript = run.stdout + run.stderr
-                self.assertEqual(run.returncode, 0, transcript[-4000:])
-                self.assertIn("TB_RESULT: PASS", transcript, transcript[-4000:])
+                run_vcs(self, out.parent/'tb', 'tb_pipe_lane_mapper',
+                        ['-f', '../filelists/flist.f', 'tb_pipe_lane_mapper.sv'], 'TB_RESULT: PASS')
 
 
 if __name__ == "__main__":

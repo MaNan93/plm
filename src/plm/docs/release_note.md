@@ -5,7 +5,149 @@
 2026-10-17 清理了已被新实现替代的阶段资料和重复截图；历史条目中提到的旧路径
 可从对应 Git 提交查看，现用仓库文档统一由 `docs/README.md` 索引。
 
+## 3.0.9（2026-11-27，本地构建）
+
+### 2026-11-27：生成物清理与示例维护
+
+- `make clean` / `make clean-<SET>` 通过 `scripts/clean_outputs.py` 清理 RTL、TB、SDC、
+  filelists 和 PLM 时钟 SVG；保留工程其他文档、PNG、输入配置和验证记录。
+  不再需要 POSIX 的 `rm`；Windows 可直接用 `uv run python scripts/clean_outputs.py <workspace>`。
+- 移除 Starsky 说明中的旧图断链，更新输出目录与清理说明。
+- 修复 Qt GUI 入口的延迟导入：把 `QtWidgets`、`MainWindow` 暴露为模块级惰性属性，
+  使测试和调用方可在 `main()` 前打桩，同时保留 `--help` 不加载 PyQt5 的行为。
+- 编译清单校验改为相对 `filelists/flist.f` 所在目录解析；移除 RTL 导出中的不可达分支。
+- 示例 CSV、生成参数及工作区标记统一为 LF；按当前 PATH 中的 Verible 重新生成本地示例。
+  配置语义与生成接口不变；本次未发布新版本。
+- 验证：74 项清理、核心、时钟图/SDC、命名前缀、固定输出快照及产物列表回归全部通过；
+  五套示例重新生成后 manifest 与文件哈希全部匹配当前 CLI 环境。
+  修复后的 GUI 入口 3 项测试及 worker 生命周期测试全部通过；
+  无 Qt 环境下 `plm-gui --help` 正常退出。文档本地链接、Python 编译及
+  `git diff --check` 通过；未重跑完整 Qt 回归或 VCS/DC。
+
+### 2026-11-27：工程输出目录与唯一 SDC
+
+- `rtl/` 严格只保留 RTL 源文件；图迁移至工程根目录 `docs/`，编译清单及生成记录迁移至
+  `filelists/`。`tb/makefile` 从 TB 目录编译，仿真临时文件不写进 RTL 目录。
+- `sdc/` 仅生成一份 `pipe_lane_mapper.sdc`，保留全部合法时钟候选和局部互斥关系；
+  移除 mode*.sdc 及对 mode 的 set_case_analysis。
+- 保留工程 docs 中的手写资料，旧 RTL 图目录中的 PNG 随生成迁移；manifest schema 升至 4。
+- 仅做 4 项目录、单 SDC、前缀及 Qt 文件列表检查，全部通过；未做全量回归或 VCS/DC 重跑。
+
+### 2026-11-27：原理图与 PNG 导出
+
+- 时钟图改用极简 EDA 原理图：白底、黑色标准 MUX/门/端口符号、青绿色主路径、
+  紫色选择路径。共享源使用顶部主干及截止于末端 tap 的垂直分支；只在真实分支画圆点。
+- 从实际生成的 router 网表确定性布局，选择位 OR 的独立 assign 展开为逻辑门；
+  曼哈顿布线将单元和文字作为障碍，保留原始实例名，常量靠近对应输入引脚。
+- 新增 `plm export-png input.svg -o output.png --scale 2`；Qt 图形预览右键可导出 PNG。
+  SVG 生成仍不依赖 Qt，PNG 导出使用 Qt extra；修复 Windows offscreen 导出时系统字体未加载的问题。
+- 本次只做两项绘图定向检查：架构/DPR 连线、图元、正交线段、文字避让和真实连接点检查通过；
+  实际 SVG/PNG 已渲染查看。四套快照只变更 SVG，RTL/TB/SDC 内容 hash 不变。
+  未重复 VCS/DC 或全套回归；仅本地构建。
+
+## 3.0.8（2026-11-27，本地构建）
+
+### 2026-11-27：SDC 目录修正
+
+- SDC 改为工程根目录的 `sdc/`，与 `rtl/`、`tb/` 平级；重新 Generate 后移除旧的
+  `rtl/constraints/` 产物。时钟 SVG 位置不变，约束内容不变。
+- `sdc/manifest.json` 与 RTL/TB 一起校验和事务替换；缺失或编辑 SDC 后会重新生成，
+  任一目录替换失败时恢复整套输出。manifest schema 升至 3，旧输出需重新生成。
+- Qt 文件列表、使用说明、打包检查及示例入口同步使用工程根目录的 `sdc/`。
+- 验证：Windows 118 项核心、生成快照、目录迁移、SDC 修复/回滚及 Qt 集成检查通过；
+  既有约束文件只迁移路径，黄金文件中的内容 hash 不变。
+
+### 2026-11-27：自动时钟约束、结构图与 VCS 回归
+
+- Generate 在 CLI 和 Qt 中同时生成 `sdc/` 的逐条展开 SDC，以及
+  `rtl/docs/clock_tree.svg` 和各模式路由图。无需额外脚本或 Graphviz。
+- 共享反馈 pin 共用时钟对象，候选源互斥只施加到选择输出处的生成时钟；
+  SerDes 的独立 lane 时钟分别约束。固定 mode 的 DPR 场景保留运行时接管候选。
+- 完整结构图从实际生成的时钟 router 中提取 MUX/GATE/OR 和导线，显示级联、
+  选择/门控信号、共享输出；模式图显示静态路由，时钟控制同步器不在路径图中展开。
+  Qt Artifacts 原生显示 SVG，支持缩放和平移。
+- SDC/图纳入同一暂存、校验、manifest 和回滚流程；编辑或删除后 Generate 自动修复。
+  使用时按 SDC 文件头替换实例与源时钟名字；项目定制约束应保存到生成目录外。
+- RTL 仿真脚本统一改用 VCS，移除 C++ 驱动及公共 runner 的旧仿真安装任务；
+  新入口 `scripts/check_rtl_vcs.py`。修复生成 TB 在 DPR 任务引用 SETTLE 后才声明的问题，
+  将常量移到模块声明区，兼容 VCS 编译；RTL 电路不变。
+- 验证：Windows 相关测试 121 项，117 通过、4 项默认不启用许可仿真；
+  WSL 开启 VCS 后 121 项全部通过（含 9 次 RTL 编译仿真），Starsky ×8/×4+×4/四组×2
+  生成 TB 另经 VCS 自检通过。
+  WSL DC X-2025.06-SP3 对两种架构、DPR 开关及前缀配置共 20 个场景加载检查通过，
+  导出的每个生成时钟与计划中的源 pin、目标 pin、master 一致。既有 RTL 哈希不变，
+  TB 只移动 SETTLE 声明位置。
+  独立 wheel 的 CLI（不装 Qt）和 Qt 生成/图形预览检查通过。仅本地构建，尚未发布。
+
 ## 3.0.7（2026-11-18）
+
+### 2026-11-27：反馈 lane 对共用时钟约束
+
+- Starsky 的 lane 0/1、2/3、4/5、6/7 各共用一个 RTL 反馈信号；SDC 改为
+  每个候选 generated clock 同时覆盖该对的两个输出 pin，去掉逐 lane 的独立时钟对象。
+  互斥约束按共享 mux 的候选源声明一次，不在同组两条 lane 之间添加互斥。
+- 综合场景的生成时钟对象从 20 个减为 12 个，三个固定模式从各 12 个减为各 8 个；
+  顶层源时钟名与实例路径的替换方式不变，不修改 RTL 或时钟网络。
+- 验证：DC X-2025.06-SP3 四场景检查通过；每个反馈时钟对象的两个目标 pin
+  均已核对，所有 pin 的源时钟连接与合并前相同。综合场景的候选源互斥约束为 3 组。
+
+### 2026-11-27：Starsky SDC 改为逐条展开
+
+- SDC 移除 namespace、proc、数组、循环与模式分支，直接列出源 pin、目标 pin、
+  master clock 和同一反馈输出处的互斥关系，并添加中文连接说明。
+- 综合使用 `pipe_lane_mapper.sdc`；三种固定模式 STA 分别使用 `mode0_x8.sdc`、
+  `mode1_x4_x4.sdc`、`mode2_x2_x2_x2_x2.sdc`，每个场景只加载一份。
+  旧版 `PLM_INSTANCE`、`PLM_SOURCE_CLOCKS`、`PLM_MODE` 接口退出；使用时直接
+  替换文件中的实例路径和四个源时钟名。时钟连接、数量和约束范围保持原有含义。
+- 验证：DC X-2025.06-SP3 对四份显式 SDC 加载检查通过，无工具错误；
+  综合场景 20 个生成时钟，三个固定模式各 12 个，源 pin/目标 pin/master clock
+  与前版四个场景逐项比较一致。
+
+### 2026-11-27：Starsky SDC 与 DC 层级验证
+
+- Starsky 子设计约束改用 `PLM_SOURCE_CLOCKS(0/2/4/6)` 显式引用顶层已有时钟，
+  修复原文件使用 DC 不支持的 `get_clocks -of_objects` 导致未正确建立生成时钟的问题。
+  保留顶层实例作用域；源时钟周期、IO 预算及复位例外仍由顶层决定。
+- 可选 `PLM_MODE=0/1/2` 分别用于 ×8、×4+×4、×2+×2+×2+×2 的独立 STA 场景；
+  未指定时保留全部模式，仅对同一反馈输出的候选时钟设置逻辑互斥。
+- 验证：WSL DC X-2025.06-SP3 对当前生成 RTL 完成 analyze/elaborate/link，
+  全模式建立 20 个生成时钟，三个固定模式各建立 12 个，四场景均通过且无工具错误。
+  本次为约束对象与连接检查，未执行工艺映射或时序签核。
+
+### 2026-11-27：实例端口连接只使用信号
+
+- 平衡时钟 mux 树的多位选择 OR 提取到独立 `logic` 信号及 `assign`，
+  实例 `s` 端口只连接该信号。接口、逻辑功能、mux 数量与树深度不变；
+  已有示例需重新生成 RTL/TB。同步更新 bifurcate、maxpclk 的时钟路由文件基线。
+- 验证：两种架构及 DPR 开关共 16 组、256 个生成 SV 文件的端口组合运算检查通过；
+  定向回归 95 项，91 通过、4 项可选 Verilator 仿真跳过；独立 wheel 的 CLI、
+  Qt 与四种架构/DPR 组合检查通过。
+
+### 2026-11-27：Starsky 三模式示例
+
+- 整理并重新生成现有 Starsky 配置：8 条物理 lane，mode 0/1/2 分别为
+  ×8、×4+×4、×2+×2+×2+×2，采用 original PIPE / comb / 无 DPR。
+  输入配置及接口不变；示例说明补充模式表、生成与 WSL 仿真命令。
+- 验证：16 个 SV 文件通过 Verible；WSL 使用生成的 Makefile 完成 VCS 编译与
+  自检，clock/reset/m2p/p2m/tie_off/safe_state 均为 0 errors，TB_RESULT: PASS。
+  RTL/TB manifest 的全部文件 SHA256 已核对，日志及 FSDB 保留在示例 verification/。
+
+### 2026-11-27：统一 comb PCLK 的平衡 mux 树
+
+- PHY-input 非 DPR 的 PCLK 从带默认零分支的优先 mux 链改用现有平衡树，
+  与 original PIPE 的 comb 路径统一。两源从两个串联 mux 减为一个，
+  四源从四级、四个 mux 减为两级、三个 mux；单源仍直连，
+  非 2 的幂候选保留补齐叶子的完整平衡树规则。
+- 仅优化 comb PCLK；DPR 无毛刺切换、选择同步器及 RXCLK 按目的端关断的
+  逻辑保持原有实现。接口和参数不变，已有 RTL/TB 需要成套重新生成。
+  PCLK 不再保证全零非法选择时输出 0；调用方必须提供合法且稳定的 mode，
+  comb 路径的切换仍需满足已有的复位约束。
+- 验证：WSL/Python 3.12 定向回归 95 项，91 通过、4 项可选 Verilator 仿真
+  跳过；另用 VCS 通过 1/2/3/4/6/8/12/16 候选树的 3,407,872 次电平检查、
+  两种架构的 256 组静止时钟/选择检查，以及五套示例的非 DPR 自检仿真。
+  8 组 DPR 时钟路由与修改前逐字节一致；四套固定基线仅 maxpclk 的时钟路由
+  文件变化，其 PCLK mux 从 24 个减为 15 个，RXCLK mux 仍为 24 个。
+  本次为 3.0.7 本地修订构建，独立 wheel 的 CLI、Qt 与四种架构/DPR 组合检查通过。
 
 ### original PIPE 静态配置时钟树
 

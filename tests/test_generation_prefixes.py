@@ -34,7 +34,7 @@ class GenerationPrefixTests(unittest.TestCase):
 
     def outputs(self):
         return {path.relative_to(self.root).as_posix(): path.read_bytes()
-                for kind in ("rtl", "tb") for path in (self.root / kind).rglob("*")
+                for kind in ("rtl", "tb", "sdc", "docs") for path in (self.root / kind).rglob("*")
                 if path.is_file()}
 
     def test_all_prefixes_keep_declarations_references_and_simulator_inputs_aligned(self):
@@ -56,9 +56,9 @@ class GenerationPrefixTests(unittest.TestCase):
             for package in re.findall(r"\bimport\s+(\w+)::", source):
                 self.assertIn(package, declared)
         self.assertIn("soc_pipe_lane_signal_pkg", declared)
-        flist = (self.root / "rtl/flist.f").read_text().splitlines()
+        flist = (self.root / "filelists/flist.f").read_text().splitlines()
         listed = {line for line in flist if line.endswith(".sv")}
-        self.assertEqual(listed, {path.relative_to(self.root / "rtl").as_posix() for path in sources})
+        self.assertEqual(listed, {"../rtl/" + path.relative_to(self.root / "rtl").as_posix() for path in sources})
         tb = (self.root / "tb/rtl_tb_pipe_lane_mapper.sv").read_text()
         self.assertIn("module soc_tb_pipe_lane_mapper;", tb)
         self.assertIn("soc_pipe_lane_mapper dut (", tb)

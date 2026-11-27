@@ -35,14 +35,14 @@ class ArtifactInteractions:
     """Focused artifact drawer behavior; widgets are owned by ArtifactsPanel."""
 
     def show_search(self):
-        if self._readable:
+        if self._readable and self.svg_preview.isHidden():
             self.search_bar.show()
             self.search_input.setFocus()
             self.search_input.selectAll()
 
     def hide_search(self):
         self.search_bar.hide()
-        self.preview.setFocus()
+        (self.preview if self.svg_preview.isHidden() else self.svg_preview).setFocus()
 
     def _handle_escape(self):
         if self.file_popup.isVisible():

@@ -1,7 +1,19 @@
 # PIPE Lane Mapper 生成器使用文档
 
 本文档说明如何用统一的 `plm` 命令行工具，从配置文件生成 PIPE lane mapper
-的 RTL 和 testbench：项目布局、配置文件格式、命令行参数、常用工作流。
+的 RTL、testbench、时钟 SDC 和 SVG 时钟图：项目布局、配置文件格式、命令行参数、常用工作流。
+
+每次 Generate 按以下目录输出：`rtl/` 仅包含 RTL 源文件，`tb/` 保存 testbench，
+`sdc/pipe_lane_mapper.sdc` 是唯一时钟约束，`docs/` 保存时钟 SVG，`filelists/` 保存
+`flist.f` 和各输出的 `*-manifest.json`。不再生成 `mode*.sdc`，不对 mode 写 set_case_analysis。
+统一 SDC 保留全部合法时钟候选与选择输出处的互斥关系；共享反馈 pin 共用时钟对象。
+使用前按文件头替换实例路径与顶层已有时钟名；周期、IO 预算和复位例外由顶层决定。
+Generate 原子更新这些产物，保留工程 docs 中其他手写资料，旧 rtl/docs 中的 PNG 会迁移到 docs。
+Qt 可直接预览 SVG；右键导出 PNG，或执行：
+
+```sh
+plm export-png <workspace>/docs/clock_tree.svg -o clock_tree.png --scale 2
+```
 
 **源码环境最快上手**：在包含 `pyproject.toml` 的 `plm/` 目录同步环境，
 再校验并生成自带的 DPR 示例：
@@ -93,7 +105,7 @@ CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要
 |---|---|
 | `rtl/src/*.sv` | 9 个按配置生成的模块 |
 | `rtl/common/*.sv` | 6 个手写的通用模块（两级同步器、NOV 选择、时钟门控、时钟或、组合时钟 mux、data mux），拷贝到输出，每套配置自包含 |
-| `rtl/flist.f` | 编译顺序（package 在前） |
+| `filelists/flist.f` | 编译顺序（package 在前） |
 | `tb/tb_pipe_lane_mapper.sv` | 自检 testbench，覆盖时钟、复位、m2p、p2m、tie_off、safe_state 六类检查 |
 | `tb/makefile` | VCS/Verdi 跑仿真用 |
 
@@ -112,6 +124,14 @@ CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要
   只能在受影响 lane 的新旧 owner 同时处于复位期间切换 `mode`。
   组合时钟选择统一实例化 `common/pipe_lane_clk_mux.sv`，接口为
   `clk0`、`clk1`、`s`、`clk_out`，默认实现是 `assign clk_out = s ? clk1 : clk0;`。
+  实例端口连接不内嵌组合运算；例如平衡树多位选择的 OR 先用独立 `logic`
+  信号和 `assign` 计算，再把该信号连接到 mux 的 `s` 端口。
+  两种架构的非 DPR PCLK 选择统一使用平衡 mux 树：单源直连、两源只用一个
+  mux，四源使用两级、三个 mux。非 2 的幂候选数补齐到下一档 2 的幂，
+  保持现有完整平衡树结构。PCLK 不增加“全零选择时关钟”的额外分支；
+  只有合法 mode 的 one-hot owner 选择定义有效 PCLK，非法 mode 的时钟值不作保证。
+  SerDes 的 RXCLK 向不同 controller 分别路由，未选中的目的端仍通过各自
+  的 mux 输出 0；这些是独立输出，不是同一路 PCLK 上串联的额外 mux。
   后续可直接替换该 wrapper 的实现，或定义 `PIPE_USE_CLKMUX_CELL` 和
   `PIPE_CLKMUX_CELL` 接入 standard cell；按实际库调整 wrapper 内的 `A/B/S/Q` 端口。
   多路 one-hot 选择由该两路 mux 级联，RXCLK 未选中时选择常量 0。
@@ -239,28 +259,19 @@ plm/
 │     │  └─ release_note.md     版本记录与迁移方法
 │     └─ frontend/
 │        └─ qt/                 桌面前端（PyQt5，`uv sync --locked`）
-├─ examples/
-│  └─ <SET>/              一套配置集，SET 是自己起的名字（如 bifurcate）
-│     ├─ config/           输入：三个 CSV（见第 2 节）
-│     │  ├─ controllers.csv
-│     │  ├─ lane_mapping.csv
-│     │  ├─ pipe_signals.csv
-│     │  └─ gen_flags.txt     Qt 前端记住的生成参数，CLI 不读（见 2.4 节）
-│     ├─ rtl/               `plm generate` 的 RTL 输出（生成后出现，不纳入版本管理）
-│     │  ├─ src/             生成出来的模块
-│     │  ├─ common/           从 plm.core.common 复制过来的公共模块
-│     │  ├─ flist.f           文件列表（供 verilator/vcs 用 -f 引用）
-│     │  └─ manifest.json     配置/参数 hash 和 RTL 文件 hash
-│     └─ tb/                 `plm generate` 的 testbench 输出（生成后出现，不纳入版本管理）
-│        ├─ tb_pipe_lane_mapper.sv
-│        ├─ makefile          从 plm.core 的 tb_makefile.mk 复制来的（VCS 仿真用）
-│        └─ manifest.json     与 RTL 相同的 generation_key 和 TB 文件 hash
-└─ Makefile                 批量生成所有配置集（对每套配置集各调用一次 `plm generate`）
+├─ examples/<SET>/
+│  ├─ config/       输入 CSV
+│  ├─ rtl/          仅 RTL 源文件（src/、common/）
+│  ├─ tb/           testbench 与 VCS makefile
+│  ├─ sdc/          唯一约束 pipe_lane_mapper.sdc
+│  ├─ docs/         时钟 SVG/PNG 和工程文档
+│  └─ filelists/    flist.f 与各输出的 *-manifest.json
+└─ Makefile
 ```
 
 一个配置集（`examples/<SET>/`）只由 `config/` 下的三个 CSV 定义；
-`rtl/`、`tb/` 都是生成产物，重新生成前不需要手动清理。统一的 `generate`
-会在 staging 中重建生成内容，并在 RTL 与 testbench 都成功后一起更新两边。
+`rtl/`、`tb/`、`sdc/` 都是生成产物，重新生成前不需要手动清理。统一的 `generate`
+会在 staging 中重建生成内容，全部成功后一起更新三个目录。
 
 ## 2. 配置文件格式（`config/` 下三个 CSV）
 
@@ -464,16 +475,15 @@ make           # 等价于 compile + run
 编译时会自动打开 `+define+DUMP_FSDB`，testbench 里对应写出
 `waves.fsdb`。
 
-如果本地没有 VCS，只想用 verilator 做功能仿真，可以在
-`examples/<SET>/rtl` 目录下自行调用：
+在已经配置 VCS 和许可的 WSL 中，从源码根目录运行时钟/复位专项回归：
 
 ```bash
-verilator --binary -f flist.f ../tb/tb_pipe_lane_mapper.sv --top-module tb_pipe_lane_mapper
+uv run python scripts/check_rtl_vcs.py
 ```
 
-生成的可执行文件位于 `obj_dir/` 下，仿真通过时 testbench 会打印
-`TB_RESULT: PASS`，否则打印 `TB_RESULT: FAIL (N errors)` 并给出
-`err_count`。
+脚本使用 SystemVerilog 自检 testbench，依次执行时钟树、组合选择、两种架构的
+DPR 开关以及独立 PERST 路由验证；`PLM_VCS` 可指定 VCS 路径。
+完整生成 TB 通过时打印 `TB_RESULT: PASS`，失败会打印错误或使进程返回非零。
 
 ## 7. 生成时的终端输出
 

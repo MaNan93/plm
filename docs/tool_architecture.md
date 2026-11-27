@@ -20,8 +20,8 @@ PLM 使用 `pyproject.toml` 与 `src/` 包布局，提供 CLI 和唯一的 Qt �
 | `core/verible.py` | 格式化器查找、参数与调用 |
 | `core/paths.py` | 源码和安装包中的默认资源路径 |
 
-导出先在 staging 中生成 RTL 和 TB，再检查文件、hash、端口、宽度与模板残留；
-成功后更新两套输出。失败保留旧输出。两份 manifest 具有相同 generation key。
+导出先在 staging 中生成 RTL、TB 和 SDC，再检查文件、hash、端口、宽度与模板残留；
+成功后一起更新 `rtl/`、`tb/`、`sdc/`。失败保留旧输出，三份 manifest 使用相同 generation key。
 输出状态核对配置、参数、生成器、格式化器以及实际输出文件，不能仅凭文件存在
 判定“最新”。
 
@@ -119,8 +119,9 @@ uv run python scripts/check_wheel.py
 
 CI 覆盖 Linux/Windows 的 Python 3.9/3.12，以及 macOS 的 Python 3.12 回归；
 三平台检查四档缩放，并在 Linux/Windows 检查 wheel。
-单独的 Linux RTL 仿真任务安装 Verilator，设置 `PLM_RUN_RTL_SIM=1` 验证 PHY input
-模式 DPR 与独立 PERST 路由仿真。未设置此变量时，耗时仿真测试跳过；生成文本检查仍执行。
+RTL 仿真统一使用有许可的本地/WSL VCS：运行 `scripts/check_rtl_vcs.py`，或设置
+`PLM_RUN_RTL_SIM=1` 运行回归；`PLM_VCS` 可指定工具路径。公共 runner 的旧 RTL
+仿真安装任务已移除。未启用仿真时，生成文本检查仍执行。
 样例快照测试禁用外部格式化器，并按统一换行的文本比较，避免本机 Verible
 版本与 Windows 换行影响结果。格式化器行为另由生成集成测试覆盖。
 

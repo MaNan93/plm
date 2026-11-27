@@ -10,7 +10,7 @@
 | CLI、CSV 格式与生成参数 | [工具使用说明](../src/plm/docs/tool_usage.md) |
 | Qt 项目管理、表格、生成和预览 | [Qt 使用指南](../src/plm/docs/qt_frontend_guide.md) |
 | 版本变更与迁移 | [版本日志](../src/plm/docs/release_note.md) |
-| 四套可编辑示例、CLI 参数与旧目录迁移 | [示例指南](../examples/README.md) |
+| 可编辑示例、CLI 参数与旧目录迁移 | [示例指南](../examples/README.md) |
 | Python 核心与 Qt 分层 | [工具架构](tool_architecture.md) |
 | RTL 原理、时钟与通道约束 | [设计要点](design_notes.md) |
 | data_mux 真值表与实际 PHY→MAC 回传电路 | [data_mux 与 demux](data_mux.md) |
@@ -47,13 +47,13 @@ uv run python run.py -gui
 uv run python -m unittest discover -s tests -v
 uv run python scripts/check_ui_scaling.py --output build/ui-scaling.json
 uv build
-uv run python scripts/check_wheel.py dist/plm-3.0.7-py3-none-any.whl --sdist dist/plm-3.0.7.tar.gz
+uv run python scripts/check_wheel.py dist/plm-3.0.9-py3-none-any.whl --sdist dist/plm-3.0.9.tar.gz
 ```
 
-完整回归默认跳过两项可选 RTL 仿真；需要真实 Verilator 仿真时，先准备工具，
-设置 `PLM_RUN_RTL_SIM=1` 再运行回归。可通过 `PLM_VERILATOR` 指定可执行文件。
-当前审查修复回归为 436 项：434 通过、2 项可选仿真跳过；另跑 4 组相关 RTL 仿真全部通过，
-详见版本日志。
+完整回归默认跳过四项可选 RTL 仿真；在配置好 VCS 和许可的 WSL 中运行
+`uv run python scripts/check_rtl_vcs.py`，覆盖时钟树、组合选择、两种架构的
+DPR 开关及独立 PERST 路由。脚本统一使用 VCS 和 SystemVerilog 自检 testbench，
+可通过 `PLM_VCS` 指定可执行文件；也可设置 `PLM_RUN_RTL_SIM=1` 启用全套回归中的仿真项。
 
 重新测量性能时，将结果写入可清理的 `build/`：
 

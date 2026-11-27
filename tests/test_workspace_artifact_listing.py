@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from plm.core.plan import MANIFEST_SCHEMA_VERSION
+from plm.core.exporter import manifest_path
 from plm.frontend.qt.services.workspaces import WorkspaceService
 
 
@@ -29,8 +30,8 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path.resolve()
 
-    def manifests(self, rtl_files, tb_files):
-        for kind, files in (("rtl", rtl_files), ("tb", tb_files)):
+    def manifests(self, rtl_files, tb_files, sdc_files=()):
+        for kind, files in (("rtl", rtl_files), ("tb", tb_files), ("sdc", sdc_files), ("docs", ())):
             manifest = {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
                 "output": kind,
@@ -42,7 +43,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
                 "design": {},
                 "files": {name: "3" * 64 for name in files},
             }
-            self.file(f"{kind}/manifest.json", json.dumps(manifest))
+            self.file(f"filelists/{kind}-manifest.json", json.dumps(manifest))
 
     def safe_reads(self):
         read_text = Path.read_text
@@ -80,25 +81,27 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
     def test_valid_manifests_list_only_managed_files_and_skip_missing_entries(self):
         generated = self.file("rtl/src/generated.sv")
         bench = self.file("tb/bench.sv")
+        constraint = self.file("sdc/pipe_lane_mapper.sdc", "# generated clocks\n")
         self.file("rtl/src/unmanaged.sv")
         self.file("tb/csrc/huge_generated_source.sv")
         self.file("tb/simv.daidir/large_database")
         self.file("tb/waves.fsdb")
-        self.manifests(["src/generated.sv", "missing.sv"], ["bench.sv"])
+        self.manifests(["src/generated.sv", "missing.sv"], ["bench.sv"], ["pipe_lane_mapper.sdc"])
         with patch(
             "plm.frontend.qt.services.workspaces.os.walk",
             side_effect=AssertionError("Valid manifests must avoid recursive scanning"),
         ):
             files = self.service.output_files(self.project)
         self.assertEqual(files, sorted([
-            generated, bench,
-            self.root / "rtl/manifest.json", self.root / "tb/manifest.json",
+            generated, bench, constraint,
+            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
         ]))
 
     def test_legacy_scan_prunes_simulator_directories_and_ignores_waveforms(self):
         generated = self.file("rtl/src/generated.sv")
         bench = self.file("tb/bench.sv")
         makefile = self.file("tb/makefile", "all:\n")
+        constraint = self.file("sdc/mode0.sdc", "# clocks\n")
         for directory in ("csrc", "simv.daidir", "obj_dir", "DVEfiles", "verdiLog"):
             self.file(f"tb/{directory}/should_not_be_visited.sv")
         for name in ("waves.VCD", "waves.fsdb", "waves.vpd", "simv", "simv.exe", "unit.o"):
@@ -113,7 +116,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
 
         with patch("plm.frontend.qt.services.workspaces.os.walk", observed_walk):
             files = self.service.output_files(self.project)
-        self.assertEqual(files, sorted([generated, bench, makefile]))
+        self.assertEqual(files, sorted([generated, bench, makefile, constraint]))
         self.assertTrue(all(
             not any(
                 part in {"csrc", "obj_dir", "DVEfiles", "verdiLog"}
@@ -134,7 +137,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         self.assertNotIn(outside, files)
         self.assertEqual(files, sorted([
             generated, bench,
-            self.root / "rtl/manifest.json", self.root / "tb/manifest.json",
+            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
         ]))
 
     def test_external_file_link_is_not_returned_from_a_valid_manifest(self):
@@ -148,14 +151,14 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
             files = self.service.output_files(self.project)
         self.assertEqual(files, sorted([
             generated, bench,
-            self.root / "rtl/manifest.json", self.root / "tb/manifest.json",
+            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
         ]))
 
     def test_external_manifest_link_is_not_read(self):
         generated = self.file("rtl/src/generated.sv")
         bench = self.file("tb/bench.sv")
         self.manifests(["src/generated.sv"], ["bench.sv"])
-        source = self.root / "rtl/manifest.json"
+        source = self.root / "filelists/rtl-manifest.json"
         outside = self.base / "outside-manifest.json"
         outside.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
         with self.external_link(source, outside), self.safe_reads():

@@ -1,12 +1,34 @@
 # PIPE Lane Mapper
 
+`plm generate --config <workspace>` 同时生成 RTL、TB、时钟 SDC 和 SVG 时钟图；
+Qt 的 Generate 使用相同流程，无需另外运行脚本。
+
+- `sdc/pipe_lane_mapper.sdc`：全部合法模式共用的唯一时钟约束，不写 mode 的 set_case_analysis。
+- `filelists/flist.f`：编译清单；同目录保存各输出的生成记录。
+- `rtl/`：仅包含 RTL 源文件。
+- `docs/clock_tree.svg`：与实际 RTL 对应的 mux、gate、OR 和共享时钟连接。
+- `docs/clock_modeN.svg`：各模式的有效时钟路由。
+
+SDC 使用前按文件开头说明替换实例路径和顶层已有源时钟名字；周期与 IO 预算由顶层设置。
+只生成一份 SDC，不固定 mode；共享反馈 lane 共用一个时钟对象。
+SVG 可在 Qt Artifacts 中直接预览（滚轮缩放、拖动平移、双击适应窗口），也可用浏览器打开。
+这些文件随 RTL/TB 一起更新并受 manifest 管理；项目定制约束应复制到生成目录外保存。
+WSL 的时钟/复位仿真使用 VCS：`uv run python scripts/check_rtl_vcs.py`。
+
+时钟图使用白底 EDA 风格、标准 MUX/OR/端口符号与正交布线；青绿色表示主路径，紫色表示选择信号。
+Qt 预览右键选择“导出 PNG…”，或运行（需 Qt extra）：
+
+```bash
+plm export-png <workspace>/docs/clock_tree.svg -o clock_tree.png --scale 2
+```
+
 PLM validates controller, lane mapping and PIPE signal CSVs, then generates a
 matched SystemVerilog RTL and testbench output set. The Qt editor is optional.
 
 Build distributions with `uv build`, then install the wheel with
-`uv pip install dist/plm-3.0.7-py3-none-any.whl`,
+`uv pip install dist/plm-3.0.9-py3-none-any.whl`,
 or include the editor with
-`uv pip install "dist/plm-3.0.7-py3-none-any.whl[qt]"`.
+`uv pip install "dist/plm-3.0.9-py3-none-any.whl[qt]"`.
 Python 3.9 or newer is required.
 
 ```text
@@ -51,7 +73,7 @@ Editable examples under `examples/` retain their input `config/` only. Generate
 their ignored `rtl/` and `tb/` outputs with `make`, or for example
 `uv run plm generate --config dpr --dpr`. Automatic tests continue to use the
 independent, reviewed inputs and golden hashes under `tests/fixtures/`.
-See [the examples guide](examples/README.md) for all four configurations and
+See [the examples guide](examples/README.md) for the configurations and
 their generation options. After migrating from `test/`, update explicit paths
 such as `test/dpr` to `examples/dpr`; `--config dpr` continues to work.
 
@@ -64,7 +86,7 @@ contents, console commands, generation and the Qt editor in an independent
 temporary environment with:
 
 ```text
-uv run python scripts/check_wheel.py dist/plm-3.0.7-py3-none-any.whl --sdist dist/plm-3.0.7.tar.gz
+uv run python scripts/check_wheel.py dist/plm-3.0.9-py3-none-any.whl --sdist dist/plm-3.0.9.tar.gz
 ```
 
 The wheel includes the application and its runtime resources. The source

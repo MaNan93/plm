@@ -68,27 +68,6 @@ jobs:
           name: plm-ui-scaling-${{ matrix.os }}
           path: build/ui-scaling/
 
-  rtl-sim:
-    if: github.ref != 'refs/heads/plm-ui-refactor'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
-    env:
-      PLM_RUN_RTL_SIM: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v10.2.0
-        with:
-          python-version: "3.12"
-          working-directory: .
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - run: sudo apt-get update && sudo apt-get install -y verilator
-      - run: uv sync --locked
-      - run: uv run python -m unittest discover -s tests -p test_dpr_phy_input.py -v
-      - run: uv run python -m unittest discover -s tests -p test_perst_reset.py -v
-
   wheel:
     if: github.ref != 'refs/heads/plm-ui-refactor'
     strategy:

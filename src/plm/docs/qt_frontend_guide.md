@@ -143,15 +143,15 @@ Generate 按钮和输出状态固定在 Generation 页左下角，不随表单�
 输出被修改、删除或 manifest 损坏后会显示过期；重新生成可修复。
 完整且最新的输出会跳过写盘。
 
-输出位于项目根目录的 `rtl/` 与 `tb/`，包括 SystemVerilog、文件列表及
-`manifest.json`。RTL 和 TB manifest 的 `generation_key` 相同，确认它们来自
-同一配置和参数组合。
+输出位于项目根目录的 `rtl/`、`tb/`、`sdc/`、`docs/` 和 `filelists/`。
+四份生成记录集中保存在 `filelists/*-manifest.json`，其 `generation_key` 相同，
+确认 RTL、TB、SDC 与时钟 SVG 来自同一配置和参数组合。
 
 ## 文件预览
 
 点击标题栏上的 Artifacts 按钮显示或隐藏文件预览，面板从配置页右侧滑出。顶栏显示
 相对项目根目录的路径（放不下时保留文件名尾部），
-点击路径胶囊弹出真实 `rtl/`、`tb/` 文件树；选择文件后自动收起，不挤压代码区。
+点击路径胶囊弹出真实 `rtl/`、`tb/`、`sdc/`、`docs/` 和 `filelists/` 文件树；选择文件后自动收起，不挤压代码区。
 预览为只读，显示行号，长行可横向滚动；超过 200 KiB 的文件需在外部编辑器中打开。
 普通 Verilog 代码预览启用语法高亮。
 

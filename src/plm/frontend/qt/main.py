@@ -8,6 +8,47 @@ Run: python run.py -gui
 
 import argparse
 import sys
+from pathlib import Path
+
+
+# Exposed at module scope so callers/tests can patch ``QtWidgets`` and
+# ``MainWindow`` before invoking ``main``, while keeping ``--help`` free of
+# any PyQt5 import. APP_ICON_PATH is a plain path and never needs Qt.
+APP_ICON_PATH = Path(__file__).resolve().parent / "assets" / "app_icon.svg"
+
+
+def _load_qt_modules():
+    """Import (once) the Qt modules this entry point drives, without overwriting
+    a ``MainWindow`` a caller may already have patched onto the module."""
+    if "QtCore" not in globals():
+        try:
+            from PyQt5 import QtCore, QtGui, QtWidgets
+        except ImportError:
+            sys.exit(
+                "plm -gui needs PyQt5. Install it with:\n"
+                '    pip install "plm[qt]"\n'
+                "(or, offline, transfer the PyQt5/PyQt5-sip wheels to this machine and pip install those)."
+            )
+        globals().update(QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets)
+    return globals()["QtCore"], globals()["QtGui"], globals()["QtWidgets"]
+
+
+def _load_main_window():
+    if "MainWindow" not in globals():
+        from plm.frontend.qt.main_window import MainWindow
+        globals()["MainWindow"] = MainWindow
+    return globals()["MainWindow"]
+
+
+def __getattr__(name):
+    if name in ("QtCore", "QtGui", "QtWidgets"):
+        _load_qt_modules()
+        return globals()[name]
+    if name == "MainWindow":
+        _load_qt_modules()
+        _load_main_window()
+        return globals()["MainWindow"]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main(argv=None):
@@ -28,17 +69,8 @@ def main(argv=None):
     # Keep Qt-specific arguments intact; help exits before importing Qt.
     parser.parse_known_args(argv)
 
-    try:
-        from PyQt5 import QtCore, QtGui, QtWidgets
-    except ImportError:
-        sys.exit(
-            "plm -gui needs PyQt5. Install it with:\n"
-            '    pip install "plm[qt]"\n'
-            "(or, offline, transfer the PyQt5/PyQt5-sip wheels to this machine and pip install those)."
-        )
-
-    from plm.frontend.qt.main_window import MainWindow
-    from plm.frontend.qt.widgets.common import APP_ICON_PATH
+    QtCore, QtGui, QtWidgets = _load_qt_modules()
+    MainWindow = _load_main_window()
 
     if hasattr(QtCore.Qt, "AA_EnableHighDpiScaling"):
         QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling, True)

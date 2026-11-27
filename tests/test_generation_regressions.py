@@ -67,25 +67,25 @@ class GenerationRegressionTests(unittest.TestCase):
                 plan = GenerationPlan.build(config, fixture_options(name))
                 with contextlib.redirect_stdout(io.StringIO()):
                     exporter.export_all(plan, workspace / "rtl")
-                flist = (workspace / "rtl/flist.f").read_text(encoding="utf-8").splitlines()
-                self.assertIn("common/pipe_lane_clk_mux.sv", flist)
-                self.assertIn("src/pipe_lane_clk_router.sv", flist)
-                self.assertNotIn("common/pipe_lane_clk_mux2.sv", flist)
-                self.assertNotIn("src/pipe_lane_clk_mux.sv", flist)
+                flist = (workspace / "filelists/flist.f").read_text(encoding="utf-8").splitlines()
+                self.assertIn("../rtl/common/pipe_lane_clk_mux.sv", flist)
+                self.assertIn("../rtl/src/pipe_lane_clk_router.sv", flist)
+                self.assertNotIn("../rtl/common/pipe_lane_clk_mux2.sv", flist)
+                self.assertNotIn("../rtl/src/pipe_lane_clk_mux.sv", flist)
                 self.assertFalse((workspace / "rtl/src/pipe_lane_clk_mux.sv").exists())
                 expected = json.loads((SAMPLES_DIR / name / "expected.json").read_text(encoding="utf-8"))
                 self.assertEqual(expected["schema_version"], 1)
                 actual = {
                     path.relative_to(workspace).as_posix(): normalized_hash(path)
-                    for kind in ("rtl", "tb")
+                    for kind in ("rtl", "tb", "sdc", "docs", "filelists")
                     for path in (workspace / kind).rglob("*")
-                    if path.is_file() and path.name != "manifest.json"
+                    if path.is_file() and not path.name.endswith("-manifest.json")
                 }
                 self.assertEqual(actual, expected["files"], f"RTL/TB contract changed for {name}")
                 # Manifest fingerprints describe this build, so validate them
                 # against its plan rather than pinning unrelated source hashes.
                 manifests = exporter.read_manifests(workspace)
-                self.assertEqual(set(manifests), {"rtl", "tb"})
+                self.assertEqual(set(manifests), {"rtl", "tb", "sdc", "docs"})
                 for kind, manifest in manifests.items():
                     self.assertEqual(manifest["output"], kind)
                     self.assertEqual(manifest["schema_version"], MANIFEST_SCHEMA_VERSION)

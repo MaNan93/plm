@@ -10,16 +10,20 @@ from plm.core.verible import formatter_identity
 
 
 CONFIG_FILES = ("controllers.csv", "lane_mapping.csv", "pipe_signals.csv")
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 4
 GENERATOR_FILES = (
     "plan.py",
     "exporter.py",
     "gen_flags.py",
     "naming.py",
     "model.py",
+    "clocking.py",
     "verible.py",
     "generator/rtl.py",
     "generator/tb.py",
+    "generator/sdc.py",
+    "generator/clock_diagram.py",
+    "generator/schematic.py",
     "tb_makefile.mk",
 )
 

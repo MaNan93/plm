@@ -6,6 +6,7 @@ from PyQt5 import QtGui
 
 
 MAX_PREVIEW_BYTES = 200 * 1024
+MAX_SVG_PREVIEW_BYTES = 2 * 1024 * 1024
 
 MAX_PREVIEW_CACHE_BYTES = 8 * 1024 * 1024
 
@@ -20,11 +21,12 @@ class ArtifactPreview:
         for value in files:
             path = Path(value).resolve()
             try:
+                limit = MAX_SVG_PREVIEW_BYTES if path.suffix.lower() == '.svg' else MAX_PREVIEW_BYTES
                 # [REFACTORED]: Bounded reads also protect against a growing file.
                 with path.open("rb") as stream:
-                    data = stream.read(MAX_PREVIEW_BYTES + 1)
-                if len(data) > MAX_PREVIEW_BYTES:
-                    errors[str(path)] = "文件过大，请在外部编辑器中打开（预览上限 200KB）。"
+                    data = stream.read(limit + 1)
+                if len(data) > limit:
+                    errors[str(path)] = f"文件过大，请在外部编辑器中打开（预览上限 {limit // 1024}KB）。"
                     continue
                 contents[str(path)] = data.decode("utf-8")
             except (OSError, UnicodeError) as error:
@@ -91,6 +93,7 @@ class ArtifactPreview:
         preview_revision = self._preview_revision
         self.empty_state.setVisible(self.current_path is None)
         self.preview.setVisible(self.current_path is not None)
+        self.svg_preview.hide()
         self.preview.set_diff_mode(False)
         self.preview.clear()
         self._readable = False
@@ -173,8 +176,20 @@ class ArtifactPreview:
         for button in (self.open_editor_button, self.copy_path_button):
             button.setEnabled(self.current_path is not None)
         self.path_button.setEnabled(bool(self.selection.files))
-        self.search_button.setEnabled(self._readable)
-        if self._readable and self.search_input.text():
+        diagram = (self._readable and self.current_path.suffix.lower() == '.svg'
+                   and not (self.diff_button.isChecked() and self._diff_available()))
+        if diagram:
+            if self.svg_preview.load_svg(self._current_contents[str(self.current_path)]):
+                self.preview.hide()
+                self.svg_preview.show()
+                self.search_bar.hide()
+                self._file_status = '时钟结构图 · 滚轮缩放 · 拖动平移 · 双击适应窗口'
+            else:
+                self._file_error = 'SVG 格式无效，已显示源文件。'
+                diagram = False
+            self._update_status()
+        self.search_button.setEnabled(self._readable and not diagram)
+        if self._readable and not diagram and self.search_input.text():
             self._search_changed()
         self._select_tree_path()
 

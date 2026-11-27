@@ -316,7 +316,7 @@ class ExporterTests(unittest.TestCase):
             )
             generated_text = "\n".join(
                 path.read_text(encoding="utf-8")
-                for output in ("rtl", "tb")
+                for output in ("rtl", "tb", "sdc", "docs")
                 for path in (workspace / output).rglob("*.sv")
             )
             self.assertNotIn("test_en", generated_text)
@@ -382,7 +382,7 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual([path.name for path in parent.iterdir()], ["workspace"])
             self.assertEqual(
                 sorted(path.name for path in root.iterdir()),
-                sorted([LOCK_FILENAME, WORKSPACE_MARKER, "config", "rtl", "tb"]),
+                sorted([LOCK_FILENAME, WORKSPACE_MARKER, "config", "rtl", "tb", "sdc", "docs", "filelists"]),
             )
 
     @mock.patch("plm.core.verible.find_verible", return_value=None)
@@ -446,8 +446,8 @@ class ExporterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             workspace = Path(td)
             exporter.export_all(plan, workspace / "rtl")
-            rtl = json.loads((workspace / "rtl" / "manifest.json").read_text())
-            tb = json.loads((workspace / "tb" / "manifest.json").read_text())
+            rtl = json.loads((workspace / "filelists" / "rtl-manifest.json").read_text())
+            tb = json.loads((workspace / "filelists" / "tb-manifest.json").read_text())
             for field in (
                 "generation_key",
                 "config_hash",
@@ -494,7 +494,7 @@ class ExporterTests(unittest.TestCase):
             workspace = Path(td)
             result = generate(config_dir, workspace / "rtl", options)
             for index, corruption in enumerate(corruptions):
-                manifest_path = workspace / "rtl" / "manifest.json"
+                manifest_path = workspace / "filelists" / "rtl-manifest.json"
                 if corruption is None:
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     manifest["files"]["../outside.sv"] = "0" * 64
@@ -524,13 +524,13 @@ class GenerationPlanTests(unittest.TestCase):
                 payload = valid_payload()
                 payload["signals"] = [s for s in payload["signals"] if s["direction"] == direction]
                 save_workspace_content(root, payload)
-                for folder in ("rtl", "tb"):
+                for folder in ("rtl", "tb", "sdc", "docs"):
                     (root / folder).mkdir()
                     (root / folder / "previous.txt").write_text(folder, encoding="utf-8")
                 missing = "phy2mac" if direction == "mac2phy" else "mac2phy"
                 with self.assertRaisesRegex(ValidationError, f"direction {missing} requires at least one signal"):
                     generate(root / "config", root / "rtl", GenerationOptions())
-                for folder in ("rtl", "tb"):
+                for folder in ("rtl", "tb", "sdc", "docs"):
                     self.assertEqual((root / folder / "previous.txt").read_text(), folder)
 
     def test_systemverilog_keywords_are_rejected_with_signal_coordinates(self):

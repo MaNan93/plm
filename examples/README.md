@@ -1,7 +1,7 @@
 # 可编辑示例
 
-更新日期：2026-10-17。每套示例的输入位于 `<示例>/config/`；生成后才出现同级
-`rtl/` 和 `tb/`，这些输出不进入版本管理。自动测试使用独立的
+更新日期：2026-11-27。每套示例的输入位于 `<示例>/config/`；生成后才出现同级
+`rtl/`、`tb/`、`sdc/`、`docs/` 和 `filelists/`，生成物不进入版本管理。自动测试使用独立的
 [`tests/fixtures/`](../tests/fixtures/README.md)，不会覆盖这里的配置。
 
 ## 启动与生成
@@ -21,6 +21,7 @@ uv run python run.py -gui
 | `dpr` | DPR overlay | `--dpr` |
 | `finegrain` | 较细颗粒度的通道映射 | 无 |
 | `maxpclk` | PHY input 时钟架构 | `--arch serdes --pclk-mode pclk_as_phy_input` |
+| [`starsky`](starsky/README.md) | 8 lane：×8 / ×4+×4 / ×2+×2+×2+×2，comb | 无 |
 
 例如生成 `maxpclk`：
 
@@ -34,7 +35,9 @@ CLI 不读取 `config/gen_flags.txt`；该文件只记忆 Qt 中保存的生成�
 
 安装 GNU Make 的环境可使用 `make list`、`make <示例>` 或 `make`。
 顶层 Makefile 已为 `dpr` 和 `maxpclk` 配置对应选项。Windows 未安装 Make 时，
-直接使用以上 CLI 命令；`make clean` 只删除示例的 `rtl/`、`tb/` 输出。
+直接使用以上 CLI 命令；`make clean` 删除示例的 `rtl/`、`tb/`、`sdc/`、`filelists/`
+及 `docs/clock_tree.svg`、`docs/clock_modeN.svg`，保留 `docs/` 中其他资料。
+Windows 也可执行 `uv run python scripts/clean_outputs.py examples/<示例>`。
 
 ## 从旧目录迁移
 

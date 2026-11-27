@@ -86,6 +86,32 @@ class ArtifactPreviewTests(unittest.TestCase):
         self.assertEqual(label.text(), "")
         self.assertEqual(label.toolTip(), "")
 
+    def test_svg_renders_as_zoomable_diagram_and_switches_back_to_code(self):
+        from plm.core.generator.clock_diagram import render_circuit
+        from test_clock_artifacts import clock_plan
+        svg = self.file('docs/clock_tree.svg', render_circuit(clock_plan()))
+        code = self.file('rtl/module.sv', 'module example; endmodule')
+        self.panel.set_files([svg, code], self.root)
+        self.panel.select_file(svg)
+        wait_for_idle(self.app)
+        self.assertTrue(self.panel.svg_preview.isVisible())
+        self.assertTrue(self.panel.svg_preview.renderer.isValid())
+        self.assertFalse(self.panel.preview.isVisible())
+        self.assertFalse(self.panel.search_button.isEnabled())
+        self.panel.show_search()
+        self.assertFalse(self.panel.search_bar.isVisible())
+        view = self.panel.svg_preview
+        view.scale(2, 2)
+        zoom = view.transform().m11()
+        view.fit_diagram()
+        self.assertLess(view.transform().m11(), zoom)
+        self.panel.select_file(code)
+        wait_for_idle(self.app)
+        self.assertFalse(view.isVisible())
+        self.assertTrue(self.panel.preview.isVisible())
+        self.assertTrue(self.panel.search_button.isEnabled())
+        self.assertIn('module example', self.panel.preview.toPlainText())
+
     def test_file_popup_preserves_preview_geometry_and_fits_screen(self):
         paths = [self.file(f"rtl/file_{i:02d}.sv", "module test; endmodule") for i in range(80)]
         self.panel.resize(1000, 630)

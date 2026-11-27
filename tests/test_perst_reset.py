@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
@@ -12,6 +11,7 @@ from plm.core.generator import rtl, tb
 from plm.core.paths import COMMON_DIR
 from plm.core.validation import ValidationError, load_generation_plan_from_payload
 from test_core import valid_payload
+from rtl_sim_support import run_vcs
 
 
 def reset_payload():
@@ -109,10 +109,8 @@ class PerstResetTests(unittest.TestCase):
                         self.assertIn("DPR perst_n override routing", source)
 
     @unittest.skipUnless(os.environ.get("PLM_RUN_RTL_SIM") == "1",
-                         "set PLM_RUN_RTL_SIM=1 to run Verilator")
+                         "set PLM_RUN_RTL_SIM=1 to run VCS")
     def test_reset_mux_behavior_with_independent_patterns_dpr_and_zero_selection(self):
-        simulator = os.environ.get("PLM_VERILATOR") or shutil.which("verilator")
-        self.assertTrue(simulator, "Verilator is required for requested simulation")
         for dpr in (False, True):
             with self.subTest(dpr=dpr), tempfile.TemporaryDirectory(prefix="plm_perst_") as temporary:
                 root = Path(temporary)
@@ -143,56 +141,48 @@ module perst_probe (
 endmodule
 '''
                 (root / "perst_probe.sv").write_text(body, encoding="utf-8")
-                driver = '''#include "Vperst_probe.h"
-#include "verilated.h"
-#include <iostream>
-double sc_time_stamp() { return 0.0; }
-int main(int argc, char** argv) {
-  VerilatedContext context;
-  context.threads(1);
-  context.commandArgs(argc, argv);
-  Vperst_probe dut{&context};
-  constexpr bool dpr = DPR_ENABLED;
-  for (unsigned bits = 0; bits < 64; ++bits) {
-    dut.ctrl_rst_n = bits & 3; dut.ctrl_perst_n = (bits >> 2) & 3;
-    dut.dpr_rst_n = (bits >> 4) & 1; dut.dpr_perst_n = (bits >> 5) & 1;
-    auto expected = [bits](int owner, int dpr_owner, bool perst) {
-      if (owner < 0) return 0U;
-      unsigned bit = dpr && owner == dpr_owner ? (perst ? 5 : 4) : owner + (perst ? 2 : 0);
-      return (bits >> bit) & 1U;
-    };
-    for (int owner0 = -1; owner0 < (dpr ? 2 : 1); ++owner0) {
-      for (int owner1 = -1; owner1 < (dpr ? 3 : 2); ++owner1) {
-        dut.sel0 = owner0 < 0 ? 0 : 1 << owner0;
-        dut.sel1 = owner1 < 0 ? 0 : 1 << owner1;
-        dut.eval();
-        int first = dpr ? owner0 : 0;
-        unsigned rst = expected(first, 1, false) | (expected(owner1, 2, false) << 1);
-        unsigned perst = expected(first, 1, true) | (expected(owner1, 2, true) << 1);
-        if (dut.phy_rst_n != rst || dut.phy_perst_n != perst) {
-          std::cerr << "reset routing failed: " << bits << " " << owner0 << " " << owner1 << std::endl;
-          return 1;
-        }
-      }
-    }
-  }
-  dut.final();
-  std::cout << "PERST_RESULT: PASS" << std::endl;
-}
-'''.replace("DPR_ENABLED", "true" if dpr else "false")
-                (root / "driver.cpp").write_text(driver, encoding="utf-8")
-                build = subprocess.run([
-                    simulator, "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal",
-                    "--top-module", "perst_probe",
-                    "pipe_lane_signal_pkg.sv", "pipe_lane_data_mux.sv",
-                    "pipe_lane_rst_mux.sv", "perst_probe.sv", "driver.cpp",
-                ], cwd=root, capture_output=True, text=True, timeout=180)
-                self.assertEqual(build.returncode, 0, build.stdout[-4000:] + build.stderr[-4000:])
-                executable = root / "obj_dir" / ("Vperst_probe.exe" if os.name == "nt" else "Vperst_probe")
-                run = subprocess.run([str(executable)], cwd=root, capture_output=True, text=True, timeout=30)
-                transcript = run.stdout + run.stderr
-                self.assertEqual(run.returncode, 0, transcript[-4000:])
-                self.assertIn("PERST_RESULT: PASS", transcript)
+                check = '''module perst_check;
+  localparam bit DPR = REPLACE_DPR;
+  logic [1:0] ctrl_rst_n, ctrl_perst_n, sel0, phy_rst_n, phy_perst_n;
+  logic [2:0] sel1;
+  logic dpr_rst_n, dpr_perst_n;
+  integer bits, owner0, owner1, first, expected_rst, expected_perst;
+  perst_probe dut (.ctrl_rst_n(ctrl_rst_n), .ctrl_perst_n(ctrl_perst_n),
+    .sel0(sel0), .sel1(sel1), .dpr_rst_n(dpr_rst_n), .dpr_perst_n(dpr_perst_n),
+    .phy_rst_n(phy_rst_n), .phy_perst_n(phy_perst_n));
+  function automatic integer expected(input integer owner, input integer dpr_owner,
+                                       input bit perst, input integer pattern);
+    integer offset;
+    begin
+      offset = (DPR && owner==dpr_owner) ? (perst ? 5 : 4) : owner+(perst ? 2 : 0);
+      expected = owner<0 ? 0 : ((pattern >> offset) & 1);
+    end
+  endfunction
+  initial begin
+    for (bits=0; bits<64; bits=bits+1) begin
+      ctrl_rst_n=bits & 3; ctrl_perst_n=(bits >> 2) & 3;
+      dpr_rst_n=(bits >> 4) & 1; dpr_perst_n=(bits >> 5) & 1;
+      for (owner0=-1; owner0<(DPR ? 2 : 1); owner0=owner0+1) begin
+        for (owner1=-1; owner1<(DPR ? 3 : 2); owner1=owner1+1) begin
+          sel0=owner0<0 ? 0 : 1 << owner0;
+          sel1=owner1<0 ? 0 : 1 << owner1;
+          #1;
+          first=DPR ? owner0 : 0;
+          expected_rst=expected(first,1,0,bits) | (expected(owner1,2,0,bits) << 1);
+          expected_perst=expected(first,1,1,bits) | (expected(owner1,2,1,bits) << 1);
+          if (phy_rst_n !== expected_rst[1:0] || phy_perst_n !== expected_perst[1:0])
+            $fatal(1,"reset routing mismatch bits=%0d owners=%0d,%0d",bits,owner0,owner1);
+        end
+      end
+    end
+    $display("PERST_RESULT: PASS"); $finish;
+  end
+endmodule
+'''.replace('REPLACE_DPR', '1' if dpr else '0')
+                (root / "check.sv").write_text(check, encoding="utf-8")
+                run_vcs(self, root, 'perst_check',
+                        ['pipe_lane_signal_pkg.sv', 'pipe_lane_data_mux.sv',
+                         'pipe_lane_rst_mux.sv', 'perst_probe.sv', 'check.sv'], 'PERST_RESULT: PASS')
 
 
 if __name__ == "__main__":

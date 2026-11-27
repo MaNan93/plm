@@ -2,8 +2,9 @@
 """
 plm -- generate matched RTL and testbench outputs from three configuration CSVs.
 
-    plm generate  --config SET  [flags]   generate RTL + testbench
+    plm generate  --config SET  [flags]   generate RTL + testbench + SDC + SVG
     plm validate  --config SET            parse + check, write nothing
+    plm export-png INPUT.svg -o OUT.png   export a schematic PNG (requires Qt)
     plm --version                         print the installed version
     plm -gui                              launch the Qt front end
 
@@ -16,8 +17,8 @@ Run from the plm repository (Python 3.12 recommended):
     uv run plm-gui
     uv run plm-gui --help
 
-RTL and testbench are one output set. Generation stages both and replaces
-SET/rtl and SET/tb only after every step succeeds.
+RTL, testbench and SDC are one output set. Generation replaces SET/rtl,
+SET/tb and SET/sdc only after every step succeeds.
 """
 
 import argparse
@@ -106,7 +107,7 @@ def _emit_event(enabled, phase):
 def cmd_generate(argv):
     parser = argparse.ArgumentParser(
         prog="plm generate",
-        description="Generate matched PIPE lane mapper RTL and testbench outputs",
+        description="Generate matched PIPE lane mapper RTL, testbench, clock SDC and SVG diagrams",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Run from the plm repository:\n"
@@ -178,6 +179,31 @@ def cmd_gui(argv):
     return qt_main(argv)
 
 
+def cmd_export_png(argv):
+    from pathlib import Path
+    parser = argparse.ArgumentParser(prog='plm export-png',description='Export SVG to a white-background PNG')
+    parser.add_argument('input',type=Path)
+    parser.add_argument('-o','--output',type=Path)
+    parser.add_argument('--scale',type=float,default=2)
+    args = parser.parse_args(argv)
+    try:
+        from PyQt5 import QtGui
+        from plm.frontend.qt.svg_export import export_png
+    except ImportError as error:
+        parser.error(f'PNG export requires the Qt extra: install plm[qt] ({error})')
+    # A headless QGuiApplication supplies font metrics without opening a window.
+    app = QtGui.QGuiApplication.instance() or QtGui.QGuiApplication(['plm-export','-platform','offscreen'])
+    output = args.output or args.input.with_suffix('.png')
+    if args.input.resolve() == output.resolve():
+        parser.error('PNG output must differ from the SVG input')
+    try:
+        dimensions = export_png(args.input.read_text(encoding='utf-8'),output,args.scale)
+    except (ValueError,OSError) as error:
+        parser.error(str(error))
+    print(f'PNG: {output} ({dimensions[0]} x {dimensions[1]})')
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--version"]:
@@ -192,6 +218,8 @@ def main(argv=None):
         return cmd_generate(argv[1:])
     if argv[:1] == ["validate"]:
         return cmd_validate(argv[1:])
+    if argv[:1] == ["export-png"]:
+        return cmd_export_png(argv[1:])
     print(__doc__)
     if argv:
         sys.exit(f"plm: unknown command {' '.join(argv)!r}")

@@ -9,6 +9,7 @@ from plm.frontend.qt.models.artifacts import ArtifactSelection
 from plm.frontend.qt.models.preferences import DEFAULT_EDITOR
 from plm.frontend.qt.services.tasks import TaskRunner
 from plm.frontend.qt.widgets.code_preview import CodePreview
+from plm.frontend.qt.widgets.svg_preview import SvgPreview
 from plm.frontend.qt.widgets.common import (
     ICON_SIZE, StyledMenu,
     load_lucide_icon, make_icon_button,
@@ -239,6 +240,9 @@ class ArtifactsPanel(
         self.preview = CodePreview()
         self.preview.setPlaceholderText("尚无生成文件")
         root.addWidget(self.preview, 1)
+        self.svg_preview = SvgPreview()
+        self.svg_preview.hide()
+        root.addWidget(self.svg_preview, 1)
         self.search_input.textChanged.connect(self._search_changed)
         self.search_input.returnPressed.connect(self.find_text)
         self.path_button.toggled.connect(self._set_tree_visible)

@@ -4,7 +4,7 @@ from io import StringIO
 import os
 from pathlib import Path
 
-from plm.core.exporter import MANIFEST_NAME, output_set_matches_plan, read_manifests
+from plm.core.exporter import MANIFEST_NAME, OUTPUT_DIRS, manifest_path, output_set_matches_plan, read_manifests
 from plm.core.gen_flags import GenerationOptions
 from plm.core.locking import workspace_lock
 from plm.core.service import generate
@@ -118,20 +118,20 @@ class WorkspaceService:
 
     def output_files(self, project):
         root = self._root(project).resolve()
-        folders = {kind: (root / kind).resolve() for kind in ("rtl", "tb")}
+        folders = {kind: (root / kind).resolve() for kind in OUTPUT_DIRS}
         safe_manifests = all(
             folder.is_relative_to(root)
-            and (folder / MANIFEST_NAME).resolve().is_relative_to(folder)
-            for folder in folders.values()
+            and manifest_path(root, kind).resolve().is_relative_to(root / "filelists")
+            for kind, folder in folders.items()
         )
         manifests = read_manifests(root) if safe_manifests else {}
         files = []
-        for kind in ("rtl", "tb"):
+        for kind in OUTPUT_DIRS:
             folder = folders[kind]
             if not folder.is_relative_to(root) or not folder.is_dir():
                 continue
             if manifests:
-                for name in (MANIFEST_NAME, *manifests[kind]["files"]):
+                for name in manifests[kind]["files"]:
                     path = (folder / name).resolve()
                     if path.is_relative_to(folder) and path.is_file():
                         files.append(path)
@@ -152,4 +152,8 @@ class WorkspaceService:
                     resolved = path.resolve()
                     if resolved.is_relative_to(folder) and resolved.is_file():
                         files.append(resolved)
-        return sorted(files)
+        metadata = root / "filelists"
+        if metadata.resolve().is_relative_to(root) and metadata.is_dir():
+            files.extend(path.resolve() for path in metadata.iterdir()
+                         if path.is_file() and path.resolve().is_relative_to(metadata))
+        return sorted(set(files))

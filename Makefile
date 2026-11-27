@@ -33,7 +33,6 @@ list:
 clean: $(CONFIGS:%=clean-%)
 
 clean-%: FORCE
-	@echo "cleaning examples/$*/rtl and examples/$*/tb"
-	rm -rf examples/$*/rtl examples/$*/tb
+	$(PYTHON) scripts/clean_outputs.py "examples/$*"
 
 FORCE:

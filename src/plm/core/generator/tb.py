@@ -94,6 +94,7 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
 
     L.append(f"    localparam int NL = {LC};")
     L.append(f"    localparam int NC   = {NC};")
+    L.append(f"    localparam realtime SETTLE = {settle};")
     L.append("")
 
     # ---- clocks
@@ -936,7 +937,6 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
 
     # ---- sequencing
     L.append("    //------------------------------------------------------------ sequencing")
-    L.append(f"    localparam realtime SETTLE = {settle};")
     L.append("")
     # The watchdog below has to scale with SETTLE, not just be some fixed
     # number -- it needs to comfortably outlast every #SETTLE wait the

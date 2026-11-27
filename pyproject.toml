@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plm"
-version = "3.0.7"
-description = "PIPE Lane Mapper RTL/testbench generator and config editors"
+version = "3.0.9"
+description = "PIPE Lane Mapper RTL, testbench, clock SDC and diagram generator"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []

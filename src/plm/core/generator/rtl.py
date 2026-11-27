@@ -495,24 +495,13 @@ def gen_clk_mux(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
     return gen_clk_mux_phy_output(cfg, dpr)
 
 
-def gen_comb_clk_select(L, prefix, cand_clks, select, out_expr):
-    """Original common mux chain, retained for PHY-input architecture."""
-    n = len(cand_clks)
-    L.append(f"    logic [{n}:0] {prefix}_chain;")
-    L.append(f"    assign {prefix}_chain[{n}] = 1'b0;")
-    for i in reversed(range(len(cand_clks))):
-        L.append(
-            f"    pipe_lane_clk_mux u_{prefix}_b{i} ("
-            f".clk0({prefix}_chain[{i+1}]), .clk1({cand_clks[i]}), "
-            f".s({select}[{i}]), .clk_out({prefix}_chain[{i}]));"
-        )
-    L.append(f"    assign {out_expr} = {prefix}_chain[0];")
-
-
 def gen_balanced_comb_clk_select(L, prefix, cand_clks, select, out_expr):
-    """Emit a pure balanced mux tree for static, legal original-PIPE mode.
+    """Emit a balanced clock mux tree for legal one-hot comb ownership.
 
-    No all-zero handoff or clock-valid gate is required in this architecture.
+    Both PCLK architectures use this without DPR. One candidate is a wire;
+    two candidates need one mux. There is no extra all-zero disable branch:
+    invalid ownership has no defined PCLK output. Change mode only while the
+    affected owners are in reset (original PIPE keeps mode static at runtime).
     Each wrapper can be replaced with a standard cell without changing routing.
     """
     n = len(cand_clks)
@@ -528,6 +517,11 @@ def gen_balanced_comb_clk_select(L, prefix, cand_clks, select, out_expr):
         choose_left = " | ".join(bits) if bits else "1'b0"
         net = f"{prefix}_d{depth}_n{index}"
         L.append(f"    logic {net};")
+        if len(bits) > 1:
+            select_net = f"{net}_sel"
+            L.append(f"    logic {select_net};")
+            L.append(f"    assign {select_net} = {choose_left};")
+            choose_left = select_net
         L.append(
             f"    pipe_lane_clk_mux u_{net} ("
             f".clk0({right}), .clk1({left}), "
@@ -822,7 +816,7 @@ def gen_clk_mux_phy_input(cfg, dpr=False):
                 L.append(f"    assign phy_pclk[{lane_idx}] = {sources[0]};")
                 continue
             if not dpr:
-                gen_comb_clk_select(
+                gen_balanced_comb_clk_select(
                     L, f"pclk_mux_g{g.gid}_l{lane_idx}", sources,
                     f"seltgt_g{g.gid}_l{lane_idx}", f"phy_pclk[{lane_idx}]",
                 )
@@ -1837,7 +1831,7 @@ def gen_connection(cfg, pclk_mode="pclk_as_phy_output", dpr=False, sel_mode="syn
 
 
 def gen_filelist(cfg):
-    """<set>/rtl/flist.f. Paths are resolved relative to flist.f's own directory.
+    """<set>/filelists/flist.f. Source paths are relative to tb/ or filelists/.
 
     The common modules are copied from plm/core/common/ into <set>/rtl/common/
     at generation time, so flist.f can reference the sibling common/
@@ -1869,13 +1863,13 @@ def gen_filelist(cfg):
     L = [
         "// RTL filelist. The package must come before the modules that use it.",
         "",
-        "+incdir+common",
-        "+incdir+src",
+        "+incdir+../rtl/common",
+        "+incdir+../rtl/src",
         "",
     ]
     for f in common:
-        L.append(f"common/{f}")
+        L.append(f"../rtl/common/{f}")
     L.append("")
     for f in gen:
-        L.append(f"src/{f}")
+        L.append(f"../rtl/src/{f}")
     return "\n".join(L) + "\n"

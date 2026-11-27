@@ -132,7 +132,7 @@ from plm.core.workspace import scaffold_default_content
 from plm.core.verible import find_verible
 
 assert Path(plm.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())
-assert plm.__version__ == '3.0.7'
+assert plm.__version__ == '3.0.9'
 assert find_spec('PyQt5') is None, 'The base CLI check must run without Qt'
 assert len(list(COMMON_DIR.glob('*.sv'))) == 6
 assert TB_MAKEFILE.is_file()
@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix='plm CLI wheel ') as temporary:
     scaffold_default_content(root)
     version = subprocess.run([sys.argv[2], '--version'], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, check=True)
-    assert version.stdout.strip() == 'plm 3.0.7'
+    assert version.stdout.strip() == 'plm 3.0.9'
     run_cli([sys.argv[2], 'validate', '--config', str(root)])
     for arch, pclk in (('original_pipe', 'pclk_as_phy_output'), ('serdes', 'pclk_as_phy_input')):
         for dpr in (False, True):
@@ -158,6 +158,13 @@ with tempfile.TemporaryDirectory(prefix='plm CLI wheel ') as temporary:
             run_cli(command)
             assert (root/'rtl/src/pipe_lane_mapper.sv').is_file()
             assert (root/'tb/tb_pipe_lane_mapper.sv').is_file()
+            assert (root/'sdc/pipe_lane_mapper.sdc').is_file()
+            assert not list((root/'sdc').glob('mode*.sdc'))
+            assert all(p.suffix == '.sv' for p in (root/'rtl').rglob('*') if p.is_file())
+            assert not (root/'rtl/constraints').exists()
+            from xml.etree.ElementTree import parse
+            parse(root/'docs/clock_tree.svg')
+            parse(root/'docs/clock_mode0.svg')
             top = (root/'rtl/src/pipe_lane_mapper.sv').read_text(encoding='utf-8')
             wrapper = (root/'rtl/src/pipe_lane_mapper_connection.sv').read_text(encoding='utf-8')
             assert ('phy_perst_n' in top) == (arch == 'serdes')
@@ -177,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='plm CLI wheel ') as temporary:
     tb = (root/'tb/rtl_tb_pipe_lane_mapper.sv').read_text(encoding='utf-8')
     assert 'module soc_tb_pipe_lane_mapper;' in tb and '`ifdef SOC_DUMP_FSDB' in tb
     assert '+define+SOC_DUMP_FSDB' in (root/'tb/makefile').read_text(encoding='utf-8')
-    assert 'src/rtl_pipe_lane_mapper.sv' in (root/'rtl/flist.f').read_text(encoding='utf-8')
+    assert 'src/rtl_pipe_lane_mapper.sv' in (root/'filelists/flist.f').read_text(encoding='utf-8')
     assert not (root/'rtl/src/pipe_lane_mapper.sv').exists()
 for name, module in list(sys.modules.items()):
     if name == 'plm' or name.startswith('plm.'):
@@ -251,6 +258,13 @@ with tempfile.TemporaryDirectory(prefix='plm wheel smoke ') as temporary:
             assert 'dft_mode' not in top
             assert ('phy_perst_n' in top) == (arch == 'serdes')
             assert (config/'tb/tb_pipe_lane_mapper.sv').is_file()
+            assert (config/'sdc/pipe_lane_mapper.sdc').is_file()
+            assert (config/'sdc/pipe_lane_mapper.sdc').resolve() in controller.workspaces.output_files(controller.current_project)
+            from plm.frontend.qt.widgets.svg_preview import SvgPreview
+            preview = SvgPreview()
+            assert preview.load_svg((config/'docs/clock_tree.svg').read_text(encoding='utf-8'))
+            assert preview.renderer.isValid()
+            preview.deleteLater()
     print('Qt smoke: 4 generation combinations passed.', flush=True)
     page.generation_editor.bus_type.setCurrentText('flat')
     controller.generate_current()
