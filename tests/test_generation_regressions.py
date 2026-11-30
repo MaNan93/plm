@@ -67,20 +67,23 @@ class GenerationRegressionTests(unittest.TestCase):
                 plan = GenerationPlan.build(config, fixture_options(name))
                 with contextlib.redirect_stdout(io.StringIO()):
                     exporter.export_all(plan, workspace / "rtl")
-                flist = (workspace / "filelists/flist.f").read_text(encoding="utf-8").splitlines()
-                self.assertIn("../rtl/common/pipe_lane_clk_mux.sv", flist)
-                self.assertIn("../rtl/src/pipe_lane_clk_router.sv", flist)
-                self.assertNotIn("../rtl/common/pipe_lane_clk_mux2.sv", flist)
-                self.assertNotIn("../rtl/src/pipe_lane_clk_mux.sv", flist)
+                flist = (workspace / "flist.f").read_text(encoding="utf-8").splitlines()
+                self.assertIn("rtl/common/pipe_lane_clk_mux.sv", flist)
+                self.assertIn("rtl/src/pipe_lane_clk_router.sv", flist)
+                self.assertNotIn("rtl/common/pipe_lane_clk_mux2.sv", flist)
+                self.assertNotIn("rtl/src/pipe_lane_clk_mux.sv", flist)
                 self.assertFalse((workspace / "rtl/src/pipe_lane_clk_mux.sv").exists())
+                self.assertFalse((workspace / "filelists").exists())
+                self.assertTrue((workspace / ".plm/rtl-manifest.json").is_file())
                 expected = json.loads((SAMPLES_DIR / name / "expected.json").read_text(encoding="utf-8"))
                 self.assertEqual(expected["schema_version"], 1)
                 actual = {
                     path.relative_to(workspace).as_posix(): normalized_hash(path)
-                    for kind in ("rtl", "tb", "sdc", "docs", "filelists")
+                    for kind in ("rtl", "tb", "sdc", "docs")
                     for path in (workspace / kind).rglob("*")
                     if path.is_file() and not path.name.endswith("-manifest.json")
                 }
+                actual["flist.f"] = normalized_hash(workspace / "flist.f")
                 self.assertEqual(actual, expected["files"], f"RTL/TB contract changed for {name}")
                 # Manifest fingerprints describe this build, so validate them
                 # against its plan rather than pinning unrelated source hashes.

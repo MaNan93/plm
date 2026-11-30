@@ -185,7 +185,7 @@ with tempfile.TemporaryDirectory(prefix='plm CLI wheel ') as temporary:
     tb = (root/'tb/rtl_tb_pipe_lane_mapper.sv').read_text(encoding='utf-8')
     assert 'module soc_tb_pipe_lane_mapper;' in tb and '`ifdef SOC_DUMP_FSDB' in tb
     assert '+define+SOC_DUMP_FSDB' in (root/'tb/makefile').read_text(encoding='utf-8')
-    assert 'src/rtl_pipe_lane_mapper.sv' in (root/'filelists/flist.f').read_text(encoding='utf-8')
+    assert 'rtl/src/rtl_pipe_lane_mapper.sv' in (root/'flist.f').read_text(encoding='utf-8')
     assert not (root/'rtl/src/pipe_lane_mapper.sv').exists()
 for name, module in list(sys.modules.items()):
     if name == 'plm' or name.startswith('plm.'):

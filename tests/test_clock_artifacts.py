@@ -46,19 +46,34 @@ class ClockArtifactTests(unittest.TestCase):
             for dpr in (False, True):
                 with self.subTest(arch=arch, dpr=dpr):
                     plan = clock_plan(arch, dpr)
-                    nodes, edges = clock_diagram.circuit_graph(plan)
-                    parents = defaultdict(list)
-                    for source, target, _ in edges:
-                        parents[target].append(source)
+                    graphs = [(clock_diagram.circuit_graph(plan), clock_diagram.render_circuit(plan))]
+                    files = clock_diagram.generation_files(plan)
+                    if arch == 'serdes':
+                        self.assertIn('rx_clk_tree.svg', files)
+                        graphs.append((clock_diagram.rx_clk_circuit_graph(plan), clock_diagram.render_rx_clk_circuit(plan)))
+                    else:
+                        self.assertNotIn('rx_clk_tree.svg', files)
 
-                    def roots(key):
-                        node = nodes[key]
-                        if node['kind'] == 'SOURCE':
-                            return set() if "1'b" in node['lines'][0] else {node['lines'][0]}
-                        return set().union(*(roots(parent) for parent in parents[key]))
+                    actual = {}
+                    for (nodes, edges), svg in graphs:
+                        parents = defaultdict(list)
+                        for source, target, _ in edges:
+                            parents[target].append(source)
 
-                    actual = {pin: roots(key) for key, node in nodes.items()
-                              if node['kind'] == 'OUTPUT' for pin in node['lines']}
+                        def roots(key):
+                            node = nodes[key]
+                            if node['kind'] == 'SOURCE':
+                                return set() if "1'b" in node['lines'][0] else {node['lines'][0]}
+                            return set().union(*(roots(parent) for parent in parents[key]))
+
+                        part = {pin: roots(key) for key, node in nodes.items()
+                                if node['kind'] == 'OUTPUT' for pin in node['lines']}
+                        self.assertTrue(set(actual).isdisjoint(part))
+                        actual.update(part)
+                        # Parse the delivered SVG, not just the internal graph.
+                        root = ET.fromstring(svg)
+                        metadata = root.find('{http://www.w3.org/2000/svg}metadata')
+                        self.assertEqual(len(json.loads(metadata.text)['edges']), len(edges))
                     model = build_clock_model(plan)
                     generated = {}
                     expected = defaultdict(set)
@@ -68,10 +83,6 @@ class ClockArtifactTests(unittest.TestCase):
                         for pin in route.targets:
                             expected[pin].update(sources)
                     self.assertEqual({k: v for k, v in actual.items() if v}, dict(expected))
-                    # Parse the delivered SVG, not just the internal graph.
-                    root = ET.fromstring(clock_diagram.render_circuit(plan))
-                    metadata = root.find('{http://www.w3.org/2000/svg}metadata')
-                    self.assertEqual(len(json.loads(metadata.text)['edges']), len(edges))
                     for mode in plan.modes:
                         ET.fromstring(clock_diagram.render_mode(plan, mode))
 
@@ -150,7 +161,7 @@ class ClockArtifactTests(unittest.TestCase):
             self.assertIn('clock_tree.svg', first.manifests['docs']['files'])
             self.assertEqual({name for name in first.manifests['sdc']['files'] if name.endswith('.sdc')}, {'pipe_lane_mapper.sdc'})
             self.assertFalse(run().generated)
-            for name in ('sdc/pipe_lane_mapper.sdc', 'docs/clock_tree.svg', 'filelists/sdc-manifest.json'):
+            for name in ('sdc/pipe_lane_mapper.sdc', 'docs/clock_tree.svg', '.plm/sdc-manifest.json'):
                 path = root/name
                 before = path.read_bytes()
                 path.unlink()
@@ -181,3 +192,28 @@ class ClockArtifactTests(unittest.TestCase):
             self.assertEqual({p.relative_to(root): p.read_bytes() for kind in exporter.INSTALL_DIRS
                               for p in (root/kind).rglob('*') if p.is_file()}, snapshot)
             self.assertFalse(list(root.glob('.plm-generate-*')))
+
+    @patch('plm.core.verible.find_verible', return_value=None)
+    def test_serdes_rx_clk_diagram_is_managed_repaired_and_removed_on_arch_switch(self, _formatter):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            save_workspace_content(root, clock_payload())
+            serdes_opts = GenerationOptions(
+                arch='serdes', pclk_mode='pclk_as_phy_input', dpr=True, quiet=True,
+            )
+            result = generate(root/'config', root/'rtl', serdes_opts, log=lambda line: None)
+            self.assertIn('rx_clk_tree.svg', result.manifests['docs']['files'])
+            rx_svg = root / 'docs/rx_clk_tree.svg'
+            self.assertTrue(rx_svg.is_file())
+            ET.fromstring(rx_svg.read_text(encoding='utf-8'))
+            before = rx_svg.read_bytes()
+            rx_svg.unlink()
+            self.assertTrue(generate(root/'config', root/'rtl', serdes_opts, log=lambda line: None).generated)
+            self.assertEqual(rx_svg.read_bytes(), before)
+
+            orig_opts = GenerationOptions(
+                arch='original_pipe', pclk_mode='pclk_as_phy_output', dpr=True, quiet=True,
+            )
+            orig_result = generate(root/'config', root/'rtl', orig_opts, log=lambda line: None)
+            self.assertNotIn('rx_clk_tree.svg', orig_result.manifests['docs']['files'])
+            self.assertFalse(rx_svg.exists())

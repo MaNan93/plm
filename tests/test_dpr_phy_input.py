@@ -38,49 +38,76 @@ class DprClockTests(unittest.TestCase):
         clocks = rtl.gen_clk_mux(self.cfg, "pclk_as_phy_input", True)
         self.assertNotIn("real_pclk", clocks)
         self.assertNotIn("dpr_pclk_tgt", clocks)
+        sel_gen = rtl.gen_sel_gen(self.cfg, "sync", "pclk_as_phy_input", True)
+        self.assertIn("rxclk_en_", sel_gen)
+        self.assertIn("u_rxclk_sel_sync_", sel_gen)
+        self.assertIn("rxclk_en_", clocks)
         for g in self.cfg.groups:
             for lane in g.lanes:
+                self.assertIn(f"u_rxclk_gate_g{g.gid}_l{lane}_dpr", clocks)
                 self.assertIn(f".clk_out(dpr_rx_clk[{lane}])", clocks)
                 self.assertIn(f".en(rxclk_en_g{g.gid}_l{lane}[{g.n}])", clocks)
-                for cid in g.cands:
+                for i, cid in enumerate(g.cands):
                     m = next(mm for mm in self.cfg.modes if g.owners[mm] == cid)
                     cl = self.cfg.mapping[m][lane][1]
                     cname = self.cfg.controllers[cid].lname
-                    self.assertIn(f"assign {cname}_rx_clk[{cl}] = rx_clk[{lane}];", clocks)
-        self.assertNotIn("u_rxclk_gate_g1_l3_b", clocks)
+                    self.assertIn(
+                        f"pipe_lane_clk_gate u_rxclk_gate_g{g.gid}_l{lane}_b{i} "
+                        f"(.clk_in(rx_clk[{lane}]), .en(rxclk_en_g{g.gid}_l{lane}[{i}]), "
+                        f".clk_out({cname}_rx_clk[{cl}]));",
+                        clocks,
+                    )
 
-    def test_non_dpr_clocks_are_combinational_in_both_architectures(self):
+    def test_non_dpr_pclk_is_comb_and_switchable_rx_clk_uses_sync_gating(self):
         for mode in ("pclk_as_phy_input", "pclk_as_phy_output"):
             with self.subTest(mode=mode):
                 clocks = rtl.gen_clk_mux(self.cfg, mode, False)
-                self.assertNotIn("pipe_lane_clk_gate", clocks)
                 self.assertNotIn("pipe_lane_clk_or", clocks)
-                self.assertNotIn("always_", clocks)
+                self.assertNotIn("u_pclk_gate_", clocks)
                 self.assertIn("pipe_lane_clk_mux u_", clocks)
                 self.assertIn("soc_pipe_lane_clk_mux u_",
                               GenerationNames(module_prefix="soc").sv_source(clocks))
                 selects = rtl.gen_sel_gen(self.cfg, "comb", mode, False)
                 self.assertNotIn(".SYNC(1'b1)", selects)
-                if mode == "pclk_as_phy_input":
-                    self.assertNotIn("rxclk_en_", selects)
+                if mode == "pclk_as_phy_output":
+                    self.assertNotIn("pipe_lane_clk_gate", clocks)
+                    self.assertNotIn("always_", clocks)
+                else:
+                    self.assertIn("rxclk_en_", selects)
+                    self.assertIn("u_rxclk_sel_sync_", selects)
                     self.assertNotIn("u_rxclk_mux_", clocks)
                     for g in self.cfg.groups:
                         for lane in g.lanes:
-                            for cid in g.cands:
-                                m = next(mm for mm in self.cfg.modes if g.owners[mm] == cid)
-                                cl = self.cfg.mapping[m][lane][1]
+                            if g.is_direct:
+                                cid = g.cands[0]
+                                cl = self.cfg.mapping[self.cfg.modes[0]][lane][1]
                                 cname = self.cfg.controllers[cid].lname
                                 self.assertIn(f"assign {cname}_rx_clk[{cl}] = rx_clk[{lane}];", clocks)
+                                self.assertNotIn(f"u_rxclk_gate_g{g.gid}_l{lane}_", clocks)
+                            else:
+                                self.assertIn(f"u_rxclk_sel_sync_g{g.gid}_l{lane}", selects)
+                                for i, cid in enumerate(g.cands):
+                                    m = next(mm for mm in self.cfg.modes if g.owners[mm] == cid)
+                                    cl = self.cfg.mapping[m][lane][1]
+                                    cname = self.cfg.controllers[cid].lname
+                                    self.assertIn(
+                                        f"pipe_lane_clk_gate u_rxclk_gate_g{g.gid}_l{lane}_b{i} "
+                                        f"(.clk_in(rx_clk[{lane}]), .en(rxclk_en_g{g.gid}_l{lane}[{i}]), "
+                                        f".clk_out({cname}_rx_clk[{cl}]));",
+                                        clocks,
+                                    )
 
     def test_rx_data_and_clock_share_rx_domain_ownership(self):
-        source = rtl.gen_top(self.cfg, "pclk_as_phy_input", dpr=True)
-        receive = source.split(") u_data_p2m (", 1)[1]
-        for g in self.cfg.groups:
-            for lane in g.lanes:
-                self.assertIn(
-                    f".seltgt_g{g.gid}_l{lane} (rxclk_en_g{g.gid}_l{lane})",
-                    receive,
-                )
+        for dpr in (True, False):
+            with self.subTest(dpr=dpr):
+                source = rtl.gen_top(self.cfg, "pclk_as_phy_input", dpr=dpr)
+                receive = source.split(") u_data_p2m (", 1)[1]
+                for g in (self.cfg.groups if dpr else [g for g in self.cfg.groups if not g.is_direct]):
+                    for lane in g.lanes:
+                        self.assertIn(
+                            f".seltgt_g{g.gid}_l{lane} (rxclk_en_g{g.gid}_l{lane})",
+                            receive,
+                        )
 
     def test_phy_output_generation_is_unchanged(self):
         self.assertNotIn("input logic dpr_pclk,", rtl.gen_top(self.cfg, dpr=True))
@@ -148,7 +175,7 @@ class DprClockTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     exporter.export_all(plan, out)
                 run_vcs(self, out.parent/'tb', 'tb_pipe_lane_mapper',
-                        ['-f', '../filelists/flist.f', 'tb_pipe_lane_mapper.sv'], 'TB_RESULT: PASS')
+                        ['-F', '../flist.f', 'tb_pipe_lane_mapper.sv'], 'TB_RESULT: PASS')
 
 
 if __name__ == "__main__":

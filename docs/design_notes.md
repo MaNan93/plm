@@ -246,11 +246,11 @@ lane。PHY→MAC 信号必须是 `perlane`，配置成 `shared` 会在生成前�
 | `dpr_mac2phy[NL]` / `dpr_phy2mac[NL]` | in/out | dpr | DPR 自己的数据端口，1:1 对应 lane |
 | `dpr_pclk` | out | dpr + phy_as_phy_output | 从 PHY 输出 PCLK 中无毛刺选出的 DPR 工作时钟 |
 | `dpr_pclk` | in | dpr + phy_as_phy_input | DPR 外部提供的自由运行工作时钟；接管前后都不能停 |
-| `dpr_rx_clk[NL]` | out | dpr + phy_as_phy_input | DPR 接管 lane 后收到的逐 lane PHY 恢复时钟；未接管时为 0 |
+| `dpr_rx_clk[NL]` | out | dpr + phy_as_phy_input | 逐 lane 由 `rx_clk[NL]` 经 `pipe_lane_clk_gate` 门控输出给 DPR（接管时放行，未拥有时关断为 0） |
 | `{c}_rst_n` | in | 每个 controller | 已在外部同步好 |
 | `{c}_mac2phy[max_width]` / `{c}_phy2mac[max_width]` | in/out | 每个 controller | struct 数组，按它自己的 lane 数定宽 |
 | `{c}_pclk[max_width]` | in | 每个 controller + phy_as_phy_input | 每条 controller lane 一位，controller 自己分频好送进来 |
-| `{c}_rx_clk[max_width]` | out | 每个 controller + phy_as_phy_input | 无毛刺路由回给它的 rx_clk |
+| `{c}_rx_clk[max_width]` | out | 每个 controller + phy_as_phy_input | 返回给它的 rx_clk（非 DPR 固定通路直连；可切换或 DPR 通路经 `pipe_lane_clk_gate` 在未使用时关断） |
 | `{c}_pclk` | out | 每个 controller + phy_as_phy_output | controller 自己的单一工作时钟，标量 |
 
 **`pipe_lane_mapper_connection`**（可选 flat 包装层）——localparam 同上
@@ -269,13 +269,13 @@ controller 的 `mac2phy`/`phy2mac` struct 数组按 `pipe_signals.csv` 逐行拆
 | `ctrl_pclk[NC]` | in | phy_as_phy_output | 各 controller 当前工作时钟，来自 clk_mux |
 | `{c}_pclk[max_width]` | in | 每个 controller + phy_as_phy_input | 同 pipe_lane_mapper 里那个 |
 | `ctrl_rst_n[NC]` | in | 总是 | |
-| `rx_clk[NL]` | in | phy_as_phy_input | |
+| `rx_clk[NL]` | in | phy_as_phy_input，存在非 direct 或 dpr 时 | 用于把选择位同步进各 lane 的 `rx_clk[l]` 域 |
 | `v_lane_mask[NL]` / `dpr_rst_n` / `dpr_pclk` | in | dpr | |
 | `sel_tgt` (`lane_sel_t`) | out | phy_as_phy_output | 每 group 同步后的有效选择 |
 | `dec_tgt` (`lane_sel_t`) | out | 总是 | 译码器原始（未同步）选择，dpr 时已经把 DPR 合成进去 |
 | `pclk_tgt_c{cid}` | out | 每个多候选 controller | 传给 clk_mux 做自己时钟的无毛刺切换 |
-| `seltgt_g{gid}_l{l}` | out | phy_as_phy_input，每条非 direct（或 dpr 时全部）group 的每条 lane | 同步进该 lane 当前候选自己那条 controller lane 的时钟域的选择位 |
-| `rxclk_en_g{gid}_l{l}` | out | phy_as_phy_input，每条非 direct（或 dpr 时全部）group 的每条 lane | 同步进 `rx_clk[l]` 域的选择位；同时控制 RX 时钟和 PHY→MAC 数据归属 |
+| `seltgt_g{gid}_l{l}` | out | phy_as_phy_input，每条非 direct（或 dpr 时全部）group 的每条 lane | PCLK/M2P 选择位（dpr 时同步进候选控制器的 `pclk` 或 `dpr_pclk` 域，非 dpr 时组合直通 `dec_tgt`），供 `u_clk_router` 与 `u_data_m2p` 使用 |
+| `rxclk_en_g{gid}_l{l}` | out | phy_as_phy_input，每条非 direct（或 dpr 时全部）group 的每条 lane | 将 `seltgt_g{gid}_l{l}` 同步进 `rx_clk[l]` 域的选择位；无论是否开启 DPR 都经过 `pipe_lane_sel_sync`，同时控制 `rx_clk` 门控和 PHY→MAC 数据归属 |
 
 **`pipe_lane_clk_router`**——parameter `NL`、`NC`；两种模式端口完全不同
 
@@ -283,11 +283,10 @@ phy_as_phy_output：`phy_pclk_out[NL]`、`ctrl_rst_n[NC]`、每个多
 候选 controller 的 `pclk_tgt_c{cid}`、`sel_tgt`、（dpr：`v_lane_mask[NL]`、
 `dpr_rst_n`）→ `ctrl_pclk[NC]`、（dpr：`dpr_pclk`）、`phy_pclk_in[NL]`。
 
-phy_as_phy_input：`ctrl_rst_n[NC]`、`rx_clk[NL]`、每个
+phy_as_phy_input：`rx_clk[NL]`、每个
 controller 的 `{c}_pclk[max_width]`、每条非 direct（或 dpr 时全部）group
-每条 lane 的 `seltgt_g{gid}_l{l}`、每条非 direct（或 dpr 时全部）group 每条
-lane 的 `rxclk_en_g{gid}_l{l}`、（dpr：外部 `dpr_pclk`）→ `phy_pclk[NL]`、
-每个 controller 的 `{c}_rx_clk[max_width]`、（dpr：`dpr_rx_clk[NL]`）。
+每条 lane 的 `seltgt_g{gid}_l{l}` 与 `rxclk_en_g{gid}_l{l}`、（dpr：外部 `dpr_pclk`）→
+`phy_pclk[NL]`、每个 controller 的 `{c}_rx_clk[max_width]`、（dpr：`dpr_rx_clk[NL]`）。
 
 **`pipe_lane_rst_mux`**——parameter `NL`、`NC`
 
@@ -488,13 +487,16 @@ cell）——多路已经无毛刺的时钟合成一路，在通用标准单元�
 随便一个 OR cell 就能保证时序收敛的，需要专门的时钟树单元，跟"门控
 时钟不能用普通 AND"是同一类考量。这个模块在两套时钟架构里通用。
 
-**`rx_clk`：控制器侧永远直连，仅 DPR 在需要时按 lane 门控。**
-每条物理 lane 的 `rx_clk[l]` 始终通过 `assign` 直连到每个曾经映射到它的控制器端口
-`{c}_rx_clk[port]`（无论当前 mode、控制器是否关断或 lane 是否关闭，该物理连接都不经过 mux
-或门控）。不开 DPR 时，`pipe_lane_sel_gen` 不需要产生 `rxclk_en_gN_lL`。
-只有开 DPR 时，才为每条 BBM lane 建一棵以 `rx_clk[l]` 为 `branch_clk` 的
-`pipe_lane_sel_sync`（把 `seltgt_gN_lL` 同步进 `rx_clk[l]` 域，产生
-`rxclk_en_gN_lL`），用于门控 `dpr_rx_clk[l]` 以及 `pipe_lane_data_p2m` 的选择输入。
+**`rx_clk`：非 DPR 的固定直连通路直连，其余可切换或 DPR 通路对未使用 lane 用门控关断。**
+当未启用 `--dpr` 且某个 group 为 `direct`（单候选、在全部 mode 下固定归同一控制器）时，
+`rx_clk[l]` 直接 `assign` 到 `{c}_rx_clk[port]`；对所有非 `direct` group（以及开启 `--dpr`
+后的全部 group），由于存在未被当前 mode 或 DPR 接管使用的控制器端口及 `dpr_rx_clk[l]`，
+无论是否启用 `--dpr`，`pipe_lane_sel_gen` 都会为每条可切换 lane 建一棵以 `rx_clk[l]`
+为 `branch_clk` 的 `pipe_lane_sel_sync`（将 `seltgt_gN_lL` 同步进 `rx_clk[l]` 域，产生
+`rxclk_en_gN_lL`），在 `pipe_lane_clk_router` 中经 `pipe_lane_clk_gate` 门控输出
+`{c}_rx_clk[port]`（及开启 `--dpr` 时的 `dpr_rx_clk[l]`）——未拥有该 lane 的一侧时钟自动
+关断为 0。同时 `pipe_lane_data_p2m` 也使用 `rxclk_en_gN_lL`，保证 PHY→MAC 数据与 RX 时钟
+切换保持在同一时钟域。从未在任何 mode 中映射过的控制器端口直接恒定 `assign 1'b0`。
 
 ### 3.6 `pipe_lane_data_mux` 与 `safe_state`/`tie_off`
 
@@ -752,9 +754,9 @@ lane2 在 mode1 是 `CtrlB[0]`、mode2 是 `CtrlB[1]`，生成出来的
 原始 `{c}_pclk[port]` 与该 `dpr_pclk` 之间做无毛刺切换。
 
 PHY 的 `rx_clk[l]` 走相反方向：`rxclk_en_gN_lL` 在该恢复时钟域内完成所有权
-切换，然后同时控制 controller 的 `{c}_rx_clk[port]`、DPR 的
-`dpr_rx_clk[l]` 以及 PHY→MAC 数据路由。这样 DPR 接管时，数据和对应的 RX
-时钟不会分属不同 owner；释放后 `dpr_rx_clk[l]` 回到 0。
+切换，然后经 `pipe_lane_clk_gate` 控制每个候选 controller 的 `{c}_rx_clk[port]`
+以及 DPR 的 `dpr_rx_clk[l]`（未拥有该 lane 的控制器及未接管时/释放后的 DPR 均关断为 0），
+并同时驱动 `pipe_lane_data_p2m` 数据路由，保证数据和对应 RX 时钟不会分属不同 owner。
 
 `v_lane_mask` 仍是按 lane 暴露的接口，但 mapper 的选择单元按 group 工作，
 所以调用方必须一次设置或清除同一 group 的全部 mask bit。

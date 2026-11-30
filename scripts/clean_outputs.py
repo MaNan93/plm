@@ -8,13 +8,13 @@ import shutil
 from plm.core.locking import workspace_lock
 
 
-_GENERATED_DIAGRAM = re.compile(r"(?:clock_(?:tree|mode[0-9]+)|rst_mux)\.svg\Z")
+_GENERATED_DIAGRAM = re.compile(r"(?:clock_(?:tree|mode[0-9]+)|rx_clk_tree|rst_mux)\.svg\Z")
 
 
 def clean_outputs(workspace):
     workspace = Path(workspace)
     with workspace_lock(workspace):
-        for name in ("rtl", "tb", "sdc", "filelists"):
+        for name in ("rtl", "tb", "sdc", ".plm", "filelists"):
             path = workspace / name
             if path.is_symlink():
                 path.unlink()
@@ -22,6 +22,9 @@ def clean_outputs(workspace):
                 shutil.rmtree(path)
             elif path.exists():
                 path.unlink()
+        flist = workspace / "flist.f"
+        if flist.is_file() or flist.is_symlink():
+            flist.unlink()
         docs = workspace / "docs"
         if docs.is_dir() and not docs.is_symlink():
             for path in docs.iterdir():

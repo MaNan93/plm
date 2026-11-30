@@ -15,9 +15,13 @@ ui-screenshots/
 /examples/*/rtl/
 /examples/*/tb/
 /examples/*/sdc/
+/examples/*/flist.f
+/examples/*/.plm/
 /examples/*/filelists/
 /examples/*/docs/clock_tree.svg
 /examples/*/docs/clock_tree.png
+/examples/*/docs/rx_clk_tree.svg
+/examples/*/docs/rx_clk_tree.png
 /examples/*/docs/clock_mode*.svg
 /examples/*/docs/clock_mode*.png
 /examples/*/docs/rst_mux.svg

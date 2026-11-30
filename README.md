@@ -4,9 +4,10 @@
 Qt 的 Generate 使用相同流程，无需另外运行脚本。
 
 - `sdc/pipe_lane_mapper.sdc`：全部合法模式共用的唯一时钟约束，不写 mode 的 set_case_analysis。
-- `filelists/flist.f`：编译清单；同目录保存各输出的生成记录。
+- `flist.f`：编译清单（位于工作区根目录）；各输出的生成记录 `*-manifest.json` 保存在 `.plm/`。
 - `rtl/`：仅包含 RTL 源文件。
-- `docs/clock_tree.svg`：与实际 RTL 对应的 mux、gate、OR 和共享时钟连接。
+- `docs/clock_tree.svg`：与实际 RTL 对应的 mux、gate、OR 和共享时钟连接（`serdes` 模式下仅展示 `phy_pclk` 路由）。
+- `docs/rx_clk_tree.svg`：`serdes` 模式下单独绘制 `rx_clk[] -> {c}_rx_clk[] / dpr_rx_clk[]` 的时钟门控与直连结构图。
 - `docs/clock_modeN.svg`：各模式的有效时钟路由。
 - `docs/rst_mux.svg`：与实际 `pipe_lane_rst_mux` 对应的复位多路选择与直连路由。
 
@@ -71,7 +72,7 @@ Current documentation and the directory layout are indexed in
 [docs/screenshot/index.html](docs/screenshot/index.html).
 
 Editable examples under `examples/` retain their input `config/` only. Generate
-their ignored `rtl/`, `tb/`, `sdc/`, `docs/*.svg` and `filelists/` outputs with `make`,
+their ignored `rtl/`, `tb/`, `sdc/`, `docs/*.svg`, `flist.f` and `.plm/` outputs with `make`,
 or for example `uv run plm generate --config starsky_original_dpr --dpr`. Automatic tests
 continue to use the independent, reviewed inputs and golden hashes under `tests/fixtures/`.
 See [the examples guide](examples/README.md) for the four Starsky combinations and

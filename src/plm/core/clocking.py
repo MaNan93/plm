@@ -102,9 +102,10 @@ def build_clock_model(plan, mode=None):
                     selected = next(m for m in plan.modes if group.owners[m] == cid)
                     ctrl_lane = plan.mapping[selected][lane][1]
                     controller = plan.controllers[cid]
+                    rx_note = "直连" if (group.is_direct and not plan.options.dpr) else "rx_clk 域门控"
                     add(f"c{cid}_rx{ctrl_lane}_from_phy{lane}", rx,
                         (f"{controller.lname}_rx_clk[{ctrl_lane}]",),
-                        label=f"PHY lane{lane} RXCLK -> {controller.name}[{ctrl_lane}]（直连）")
+                        label=f"PHY lane{lane} RXCLK -> {controller.name}[{ctrl_lane}]（{rx_note}）")
                 if dpr_source:
-                    add(f"dpr_rx{lane}", rx, (f"dpr_rx_clk[{lane}]",), label=f"PHY lane{lane} RXCLK -> DPR")
+                    add(f"dpr_rx{lane}", rx, (f"dpr_rx_clk[{lane}]",), label=f"PHY lane{lane} RXCLK -> DPR（rx_clk 域门控）")
     return ClockModel(tuple(sources.values()), tuple(routes), mode)

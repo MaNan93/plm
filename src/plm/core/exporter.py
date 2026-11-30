@@ -26,7 +26,11 @@ from plm.core.verible import format_sv
 
 
 OUTPUT_DIRS = ("rtl", "tb", "sdc", "docs")
-INSTALL_DIRS = OUTPUT_DIRS + ("filelists",)
+MANIFEST_DIR = ".plm"
+LEGACY_MANIFEST_DIR = "filelists"
+FILELIST_NAME = "flist.f"
+INSTALL_DIRS = OUTPUT_DIRS + (MANIFEST_DIR,)
+INSTALL_ITEMS = INSTALL_DIRS + (FILELIST_NAME,)
 MANIFEST_NAME = "manifest.json"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -54,7 +58,12 @@ def _write_manifest(plan, directory, kind):
     manifest = plan.manifest_base()
     manifest["output"] = kind
     managed = (
-        {"clock_tree.svg", "rst_mux.svg", *(f"clock_mode{mode}.svg" for mode in plan.modes)}
+        {
+            "clock_tree.svg",
+            "rst_mux.svg",
+            *(["rx_clk_tree.svg"] if plan.options.arch == "serdes" else []),
+            *(f"clock_mode{mode}.svg" for mode in plan.modes),
+        }
         if kind == "docs"
         else None
     )
@@ -64,17 +73,34 @@ def _write_manifest(plan, directory, kind):
         if managed is None or path.relative_to(directory).as_posix() in managed
     }
     if kind == "rtl":
-        manifest["filelist_sha256"] = _file_hash(directory.parent / "filelists/flist.f")
+        manifest["filelist_sha256"] = _file_hash(filelist_path(directory.parent))
+    target = manifest_path(directory.parent, kind)
+    target.parent.mkdir(parents=True, exist_ok=True)
     _write_text(
-        manifest_path(directory.parent, kind),
+        target,
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
     )
     return manifest
 
 
 def manifest_path(workspace, kind):
-    """Keep generation metadata outside the RTL source directory."""
-    return Path(workspace) / "filelists" / f"{kind}-manifest.json"
+    """Keep generation metadata under .plm/ in the workspace."""
+    return Path(workspace) / MANIFEST_DIR / f"{kind}-manifest.json"
+
+
+def legacy_manifest_path(workspace, kind):
+    """Legacy pre-migration manifest path under filelists/."""
+    return Path(workspace) / LEGACY_MANIFEST_DIR / f"{kind}-manifest.json"
+
+
+def filelist_path(workspace):
+    """Workspace-root RTL filelist path."""
+    return Path(workspace) / FILELIST_NAME
+
+
+def legacy_filelist_path(workspace):
+    """Legacy filelists/flist.f path."""
+    return Path(workspace) / LEGACY_MANIFEST_DIR / FILELIST_NAME
 
 
 def _manifest_shape_issues(manifest, kind):
@@ -150,6 +176,8 @@ def _self_check_output_set(plan, workspace):
         "docs": {"clock_tree.svg", "rst_mux.svg"},
     }
     required["docs"].update(f"clock_mode{mode}.svg" for mode in plan.modes)
+    if plan.options.arch == "serdes":
+        required["docs"].add("rx_clk_tree.svg")
     required = {
         kind: {str(PurePosixPath(path).with_name(names.file(PurePosixPath(path).name)))
                if path.endswith(".sv") else path for path in paths}
@@ -176,9 +204,9 @@ def _self_check_output_set(plan, workspace):
                 )
         listed = manifest.get("files", {})
         if kind == "rtl":
-            filelist = workspace / "filelists/flist.f"
+            filelist = filelist_path(workspace)
             if not filelist.is_file() or _file_hash(filelist) != manifest.get("filelist_sha256"):
-                issues.append(ValidationIssue("output", "filelists/flist.f is missing or modified"))
+                issues.append(ValidationIssue("output", f"{FILELIST_NAME} is missing or modified"))
         missing = required[kind] - set(listed)
         for name in sorted(missing):
             issues.append(ValidationIssue("output", f"{kind}: missing expected file {name}"))
@@ -219,7 +247,7 @@ def _self_check_output_set(plan, workspace):
     if testbench.is_file() and f"module {names.identifier('tb_pipe_lane_mapper')};" not in testbench.read_text(encoding="utf-8"):
         issues.append(ValidationIssue("output", "testbench module declaration is missing"))
 
-    flist = workspace / "filelists" / "flist.f"
+    flist = filelist_path(workspace)
     if flist.is_file():
         entries = {
             line.strip()
@@ -256,14 +284,12 @@ def _self_check_output_set(plan, workspace):
         raise ValidationError(issues)
 
 
-def read_manifests(workspace):
-    """Return all output manifests, or an empty mapping if any is invalid."""
-    workspace = Path(workspace)
+def _read_manifests_with(workspace, path_fn):
     manifests = {}
     try:
         for kind in OUTPUT_DIRS:
             manifest = json.loads(
-                manifest_path(workspace, kind).read_text(encoding="utf-8")
+                path_fn(workspace, kind).read_text(encoding="utf-8")
             )
             if _manifest_shape_issues(manifest, kind):
                 return {}
@@ -271,6 +297,15 @@ def read_manifests(workspace):
     except (OSError, ValueError, TypeError):
         return {}
     return manifests
+
+
+def read_manifests(workspace):
+    """Return all output manifests (supporting legacy filelists/ reads), or {} if invalid."""
+    workspace = Path(workspace)
+    new_dir = workspace / MANIFEST_DIR
+    if new_dir.exists() or new_dir.is_symlink():
+        return _read_manifests_with(workspace, manifest_path)
+    return _read_manifests_with(workspace, legacy_manifest_path)
 
 
 def output_set_matches_plan(plan, workspace, *, verify_files=False):
@@ -325,23 +360,24 @@ def _commit_output_set(staged, workspace):
 
 
 def _commit_locked_output_set(staged, workspace):
-    """Install RTL, TB and SDC together, restoring all if any swap fails."""
+    """Install RTL, TB, SDC, docs, .plm manifests and flist.f together, removing legacy filelists/."""
     staged = Path(staged)
     workspace = Path(workspace)
     token = uuid.uuid4().hex
     backups = {}
     installed = []
+    backup_names = INSTALL_ITEMS + (LEGACY_MANIFEST_DIR,)
     try:
-        for name in INSTALL_DIRS:
+        for name in backup_names:
             destination = workspace / name
-            if destination.exists():
+            if destination.exists() or destination.is_symlink():
                 backup = workspace / f".{name}-backup-{token}"
                 os.replace(destination, backup)
                 backups[name] = backup
-        for name in INSTALL_DIRS:
+        for name in INSTALL_ITEMS:
             source = staged / name
-            if not source.is_dir():
-                raise RuntimeError(f"staged output is missing {name}/")
+            if not source.exists():
+                raise RuntimeError(f"staged output is missing {name}")
             destination = workspace / name
             os.replace(source, destination)
             installed.append(destination)
@@ -349,7 +385,7 @@ def _commit_locked_output_set(staged, workspace):
         for destination in reversed(installed):
             _remove_path(destination)
         for name, backup in backups.items():
-            if backup.exists():
+            if backup.exists() or backup.is_symlink():
                 os.replace(backup, workspace / name)
         raise
     else:
@@ -496,20 +532,16 @@ def _export_all(plan, out_rtl, *, log=None):
         for filename, content in sdc.generation_files(plan).items():
             _write_text(sdc_dir / filename, content)
             log(f"  generated {workspace / 'sdc' / filename}")
-        filelists = staged / "filelists"
-        filelists.mkdir()
-        _write_text(filelists / "flist.f", GenerationNames.from_options(options).filelist(rtl.gen_filelist(plan)))
-        log(f"FLIST : {workspace / 'filelists/flist.f'}")
+        (staged / MANIFEST_DIR).mkdir()
+        _write_text(filelist_path(staged), GenerationNames.from_options(options).filelist(rtl.gen_filelist(plan)))
+        log(f"FLIST : {filelist_path(workspace)}")
         docs = staged / "docs"
         # Project docs may contain hand-written material. Preserve it while
         # replacing only the diagrams owned by this generator's prior manifest.
         if (workspace / "docs").is_dir():
             shutil.copytree(workspace / "docs", docs, symlinks=True)
-            try:
-                previous = json.loads(manifest_path(workspace, "docs").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                previous = None
-            if isinstance(previous, dict) and not _manifest_shape_issues(previous, "docs"):
+            previous = read_manifests(workspace).get("docs")
+            if isinstance(previous, dict):
                 for name in previous["files"]:
                     path = docs / name
                     if path.is_file() or path.is_symlink():

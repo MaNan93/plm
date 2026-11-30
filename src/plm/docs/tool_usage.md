@@ -4,9 +4,9 @@
 的 RTL、testbench、时钟 SDC 和 SVG 原理图（时钟图与 `rst_mux` 复位图）：项目布局、配置文件格式、命令行参数、常用工作流。
 
 每次 Generate 按以下目录输出：`rtl/` 仅包含 RTL 源文件，`tb/` 保存 testbench，
-`sdc/pipe_lane_mapper.sdc` 是唯一时钟约束，`docs/` 保存时钟图（`clock_tree.svg`、`clock_modeN.svg`）
-与复位多路选择图（`rst_mux.svg`），`filelists/` 保存
-`flist.f` 和各输出的 `*-manifest.json`。不再生成 `mode*.sdc`，不对 mode 写 set_case_analysis。
+`sdc/pipe_lane_mapper.sdc` 是唯一时钟约束，`docs/` 保存时钟图（`clock_tree.svg`、`clock_modeN.svg`，
+`serdes` 模式下还会单独生成 `rx_clk_tree.svg`）与复位多路选择图（`rst_mux.svg`），工作区根目录保存
+`flist.f`，`.plm/` 保存各输出的 `*-manifest.json`。不再生成 `mode*.sdc`，不对 mode 写 set_case_analysis。
 统一 SDC 保留全部合法时钟候选与选择输出处的互斥关系；共享反馈 pin 共用时钟对象。
 使用前按文件头替换实例路径与顶层已有时钟名；周期、IO 预算和复位例外由顶层决定。
 Generate 原子更新这些产物，保留工程 docs 中其他手写资料，旧 rtl/docs 中的 PNG 会迁移到 docs。
@@ -108,7 +108,7 @@ CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要
 |---|---|
 | `rtl/src/*.sv` | 9 个按配置生成的模块 |
 | `rtl/common/*.sv` | 6 个手写的通用模块（两级同步器、NOV 选择、时钟门控、时钟或、组合时钟 mux、data mux），拷贝到输出，每套配置自包含 |
-| `filelists/flist.f` | 编译顺序（package 在前） |
+| `flist.f` | 编译顺序（package 在前，位于工作区根目录） |
 | `tb/tb_pipe_lane_mapper.sv` | 自检 testbench，覆盖时钟、复位、m2p、p2m、tie_off、safe_state 六类检查 |
 | `tb/makefile` | VCS/Verdi 跑仿真用 |
 
@@ -121,23 +121,15 @@ CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要
   不开 DPR 时选择信号是 `mode` 的组合译码，没有这层保护，靠“只在复位期间切 mode”保证，见 0.6 节。
 - **空窗值正确且无毛刺**（开 DPR 时）。`safe_state` 用极性归一化实现，不是外挂一个"全 0 时选 SAFE"的并联分支
   （那种写法在 sel 落 0 和 `~|sel` 拉高之间有一段全 0 窗口，会产生尖峰）。
-- **时钟切换 glitch-free（开 DPR 时）**。时钟选择走 `pipe_lane_clk_gate` + `pipe_lane_clk_or`。
-  不开 DPR 时，PCLK、反馈时钟和 RXCLK 使用组合逻辑选择（有效两路选择等价于
-  `clk_out = s ? clk1 : clk0`），不实例化无毛刺时钟门控，也不等待时钟边沿更新选择。
-  只能在受影响 lane 的新旧 owner 同时处于复位期间切换 `mode`。
-  组合时钟选择统一实例化 `common/pipe_lane_clk_mux.sv`，接口为
-  `clk0`、`clk1`、`s`、`clk_out`，默认实现是 `assign clk_out = s ? clk1 : clk0;`。
-  实例端口连接不内嵌组合运算；例如平衡树多位选择的 OR 先用独立 `logic`
-  信号和 `assign` 计算，再把该信号连接到 mux 的 `s` 端口。
-  两种架构的非 DPR PCLK 选择统一使用平衡 mux 树：单源直连、两源只用一个
-  mux，四源使用两级、三个 mux。非 2 的幂候选数补齐到下一档 2 的幂，
-  保持现有完整平衡树结构。PCLK 不增加“全零选择时关钟”的额外分支；
-  只有合法 mode 的 one-hot owner 选择定义有效 PCLK，非法 mode 的时钟值不作保证。
-  SerDes 的 RXCLK 向不同 controller 分别路由，未选中的目的端仍通过各自
-  的 mux 输出 0；这些是独立输出，不是同一路 PCLK 上串联的额外 mux。
-  后续可直接替换该 wrapper 的实现，或定义 `PIPE_USE_CLKMUX_CELL` 和
-  `PIPE_CLKMUX_CELL` 接入 standard cell；按实际库调整 wrapper 内的 `A/B/S/Q` 端口。
-  多路 one-hot 选择由该两路 mux 级联，RXCLK 未选中时选择常量 0。
+- **时钟切换 glitch-free（开 DPR 时）**。PCLK 选择走 `pipe_lane_clk_gate` + `pipe_lane_clk_or`。
+  不开 DPR 时，两种架构的 PCLK 与 `original_pipe` 反馈时钟使用组合逻辑选择（`common/pipe_lane_clk_mux.sv`，
+  等价于 `clk_out = s ? clk1 : clk0`），只能在受影响 lane 的新旧 owner 同时处于复位期间切换 `mode`；
+  组合平衡 mux 树单源直连、两源只用一个 mux，四源使用两级三个 mux，非 2 的幂候选数补齐到下一档 2 的幂，
+  instance 端口连接不内嵌组合运算（多位 OR 先计算到独立 `logic` 信号），后续可定义
+  `PIPE_USE_CLKMUX_CELL` / `PIPE_CLKMUX_CELL` 接入 standard cell。
+  对于 `serdes`（`pclk_as_phy_input`）的 `rx_clk`，无论是否开启 DPR，非 `direct` group
+  （以及 DPR 下全部 group）均通过 `pipe_lane_sel_sync` 同步 `rxclk_en` 后由 `pipe_lane_clk_gate`
+  门控输出，对未拥有该 lane 的控制器端口与 DPR 端口自动关断为 `0`（仅非 DPR 固定 `direct` group 直连）。
 - **配置非法直接报错**。拓扑上做不出正确硬件的配置在生成前就被拒绝，
   不会产出一份能编过、跑起来才错的 RTL。
 
@@ -221,8 +213,10 @@ PCLK/RXCLK、复位和 M2P/P2M 数据通路；该 Group 上已经工作的 PCIe 
 - **不开 DPR 时 `safe_state` 的交接空窗值不会出现**。组合直通没有全 0 空窗，所以空窗值
   永远观察不到；从未被映射的 controller lane 的 `tie_off` 不受影响。
 - **`--dpr` + `pclk_as_phy_input` 需要外部自由运行的 `dpr_pclk`**。生成顶层还会
-  输出逐 lane 的 `dpr_rx_clk`；DPR 接管一个 group 时，数据、PCLK 和 RXCLK
-  使用同一所有权切换，避免时钟与数据属于不同 owner。
+  输出逐 lane 的 `dpr_rx_clk[]`；`pclk_as_phy_input` 下（无论是否开启 DPR），
+  可切换 lane 的各候选控制器 `{c}_rx_clk[]` 与 DPR 侧 `dpr_rx_clk[]` 均由
+  `rx_clk` 域同步后的 `rxclk_en` 驱动 `pipe_lane_clk_gate`，对未使用（未获得归属）
+  的 lane 自动关断时钟，同时与 `data_p2m` 共享同一 RX 域所有权切换。
 
 ## 1. 项目布局
 
@@ -272,7 +266,8 @@ plm/
 │  ├─ tb/           testbench 与 VCS makefile
 │  ├─ sdc/          唯一约束 pipe_lane_mapper.sdc
 │  ├─ docs/         时钟与 rst_mux SVG/PNG 和工程文档
-│  └─ filelists/    flist.f 与各输出的 *-manifest.json
+│  ├─ .plm/         各输出的 *-manifest.json
+│  └─ flist.f       编译清单（相对工作区根目录）
 └─ Makefile
 ```
 
@@ -420,10 +415,9 @@ plm generate --config <SET> [其它参数]
 | 模式 | PCLK 主路径 | 返回/反馈路径 | DPR |
 |---|---|---|---|
 | `pclk_as_phy_output` | PHY 的 `phy_pclk_out[]` 经 Mapper 选为 controller 的标量 `ctrl_pclk` | 选出的时钟回灌到当前 owner 的 `phy_pclk_in[]` | Mapper 从当前 mask 中最低编号 lane 的 PHY PCLK 派生 `dpr_pclk` |
-| `pclk_as_phy_input` | controller 的逐 lane `{c}_pclk[]` 经 Mapper 送到 `phy_pclk[]` | PHY 的逐 lane `rx_clk[]` 直连送回对应 `{c}_rx_clk[]` | 外部必须提供自由运行的 `dpr_pclk`，Mapper 输出 `dpr_rx_clk[]` |
+| `pclk_as_phy_input` | controller 的逐 lane `{c}_pclk[]` 经 Mapper 送到 `phy_pclk[]` | PHY 的逐 lane `rx_clk[]` 经门控返回对应 `{c}_rx_clk[]`（非 DPR 固定通路直连；未使用 lane 关断） | 外部必须提供自由运行的 `dpr_pclk`，Mapper 门控输出 `dpr_rx_clk[]`（未接管时关断） |
 
-因此，前者主要按 Group 选择时钟；后者的 PCLK 和返回的 RXCLK 都必须按
-物理 lane 独立路由和同步。两种模式生成的端口不兼容，必须与实际 PHY 宏
+因此，前者主要按 Group 选择时钟，后者主要按物理 lane 同步与路由 `{c}_pclk` 到 `phy_pclk`，并对可切换及 DPR 通路的 `rx_clk` 在 `rx_clk[]` 域内同步使能并门控关断未使用的 lane。两种模式生成的端口不兼容，必须与实际 PHY 宏
 接口一致。
 
 生成器先建立统一的 `GenerationPlan`，让 RTL、TB 和 Report 使用同一份已解析
@@ -470,7 +464,7 @@ Makefile 需要 GNU Make；未安装 Make 时可使用相同参数直接调用 C
 
 ```bash
 cd examples/<SET>/tb
-make compile   # 到 ../rtl 下用 -f flist.f 编译，产物/日志回写到 tb/
+make compile   # 在 tb/ 下用 -F ../flist.f 编译，产物/日志写到 tb/
 make run       # 跑仿真，日志写到 tb/sim.log
 make verdi     # 打开 Verdi，加载 RTL 源码树和波形（waves.fsdb）
 make clean     # 清掉编译/仿真产物

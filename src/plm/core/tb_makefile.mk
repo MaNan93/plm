@@ -22,10 +22,10 @@ TB_FILES  = ../tb/tb_pipe_lane_mapper.sv
 
 all: compile run
 
-# Compile in tb/; RTL sources remain read-only. Paths in filelists/flist.f
-# reference ../rtl from this working directory.
+# Compile in tb/; RTL sources remain read-only. Paths in ../flist.f
+# are relative to the workspace root (<set>/), resolved via VCS -F.
 compile:
-	$(VCS) $(VCS_FLAGS) -f ../filelists/flist.f $(TB_FILES) -o simv -l compile.log
+	$(VCS) $(VCS_FLAGS) -F ../flist.f $(TB_FILES) -o simv -l compile.log
 
 # Run simulation in tb/ directory
 run:
@@ -33,7 +33,7 @@ run:
 
 # Open Verdi with both RTL code tree loaded and waves.fsdb opened
 verdi:
-	verdi -sv -f ../filelists/flist.f $(TB_FILES) -ssf waves.fsdb &
+	verdi -sv -F ../flist.f $(TB_FILES) -ssf waves.fsdb &
 
 # Clean build and simulation artifacts
 clean:

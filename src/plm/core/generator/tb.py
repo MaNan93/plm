@@ -518,10 +518,10 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
                         f'            chk($onehot0(sel_snap), "seltgt_g{g.gid}_l{lane_idx} not one-hot0 (>1 branch enabled)");'
                     )
                     L.append("")
-                    rx_vector = f"{{{', '.join(f'dut.rxclk_en_g{g.gid}_l{lane_idx}[{i}]' for i in reversed(range(n)))}}}" if dpr else f"dut.seltgt_g{g.gid}_l{lane_idx}"
                     L.append(f"            if (sel_snap == '0 && dut.seltgt_g{g.gid}_l{lane_idx} == '0) begin")
                     L.append(f"                chk_m2p(phy_mac2phy[{lane_idx}], SAFE_M2P,")
                     L.append(f'                    "G{g.gid} lane{lane_idx}: sel==0 NOV gap");')
+                    rx_vector = f"dut.rxclk_en_g{g.gid}_l{lane_idx}"
                     L.append(f"                if ({rx_vector} == '0) begin")
                     for c in g.cands:
                         cc_ = cfg.controllers[c]
@@ -737,6 +737,10 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             L.append("                end")
         L.append("            endcase")
         L.append("        end")
+        if dpr:
+            L.append("        err_before = err_count;")
+            L.append('        chk(dpr_rx_clk === \'0, $sformatf("mode%0d steady-state unused dpr_rx_clk should be gated off", m));')
+            L.append("        err_clock += (err_count - err_before);")
         L.append("")
     if not phy_input_mode:
         L.append("        for (int c = 0; c < NC; c++) begin")
@@ -772,13 +776,18 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
     L.append("            for (int p = 0; p < max_w; p++) begin")
     L.append("                int src_lane;")
     L.append("                phy2mac_lane_t got;")
+    if phy_input_mode:
+        L.append("                logic rx_clk_bit;")
     L.append("                src_lane = -1;")
     L.append("                for (int lane_idx = 0; lane_idx < NL; lane_idx++)")
     L.append("                    if (owner_of(m, lane_idx) == c && ctrl_lane_of(m, lane_idx) == p) src_lane = lane_idx;")
     L.append("")
     L.append("                case (c)")
     for c in ctrls:
-        L.append(f"                    {c.id}: got = {c.lname}_phy2mac[p];")
+        if phy_input_mode:
+            L.append(f"                    {c.id}: begin got = {c.lname}_phy2mac[p]; rx_clk_bit = {c.lname}_rx_clk[p]; end")
+        else:
+            L.append(f"                    {c.id}: got = {c.lname}_phy2mac[p];")
     L.append("                endcase")
     L.append("")
     L.append("                if (src_lane == -1) begin")
@@ -811,6 +820,11 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
     L.append(
         '                        $sformatf("mode%0d ctrl%0d[%0d]: unmapped tie-off", m, c, p));'
     )
+    if phy_input_mode:
+        L.append("                    chk(rx_clk_bit === 1'b0,")
+        L.append(
+            '                        $sformatf("mode%0d ctrl%0d[%0d]: unused rx_clk should be gated off", m, c, p));'
+        )
     L.append("                    err_tie_off += (err_count - err_before);")
     L.append("                end else begin")
     L.append("                    exp_p2m = make_p2m(src_lane);")
@@ -894,10 +908,22 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             L.append('            chk(phy_perst_n == \'1, "DPR perst_n release");')
         L.append("            case (oid)")
         for c in ctrls:
-            L.append(f"                {c.id}: chk_p2m({c.lname}_phy2mac[op], exp_safe_p2m,")
-            L.append(
-                f'                    $sformatf("dpr claimed lane%0d: real owner {c.name}[%0d] should read SAFE_P2M", lane_idx, op));'
-            )
+            if phy_input_mode:
+                L.append(f"                {c.id}: begin")
+                L.append(f"                    chk_p2m({c.lname}_phy2mac[op], exp_safe_p2m,")
+                L.append(
+                    f'                        $sformatf("dpr claimed lane%0d: real owner {c.name}[%0d] should read SAFE_P2M", lane_idx, op));'
+                )
+                L.append(f"                    chk({c.lname}_rx_clk[op] === 1'b0,")
+                L.append(
+                    f'                        $sformatf("dpr claimed lane%0d: real owner {c.name}_rx_clk[%0d] should be gated off", lane_idx, op));'
+                )
+                L.append("                end")
+            else:
+                L.append(f"                {c.id}: chk_p2m({c.lname}_phy2mac[op], exp_safe_p2m,")
+                L.append(
+                    f'                    $sformatf("dpr claimed lane%0d: real owner {c.name}[%0d] should read SAFE_P2M", lane_idx, op));'
+                )
         L.append("                default: ;")
         L.append("            endcase")
         L.append("            chk(dpr_phy2mac[lane_idx] == phy_phy2mac[lane_idx],")
@@ -912,7 +938,7 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             _emit_clk_period_chk(L, 20, "phy_pclk[lane]", "DPR_PERIOD_NS", '"DPR PCLK"')
             _emit_clk_period_chk(L, 20, "dpr_rx_clk[lane]", "LANE_PERIOD_NS[lane]", '"DPR RXCLK"')
             L.append("                end else begin")
-            L.append('                    chk(dpr_rx_clk[lane] == 0, "unowned DPR RXCLK is off");')
+            L.append('                    chk(dpr_rx_clk[lane] === 1\'b0, "unowned DPR RXCLK is off");')
             L.append("                end")
             L.append("            end")
         L.append(
@@ -925,7 +951,7 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             '                $sformatf("dpr released lane%0d: dpr_phy2mac should revert to tie", lane_idx));'
         )
         if phy_input_mode:
-            L.append('            chk(dpr_rx_clk == 0, "released DPR RXCLK is off");')
+            L.append('            chk(dpr_rx_clk === \'0, "released DPR RXCLK is off");')
             L.append("            check_mode(mode);")
         L.append(
             '            $display("%0t: dpr released lane%0d (%0d cumulative errors)", $time, lane_idx, err_count);'

@@ -382,7 +382,7 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual([path.name for path in parent.iterdir()], ["workspace"])
             self.assertEqual(
                 sorted(path.name for path in root.iterdir()),
-                sorted([LOCK_FILENAME, WORKSPACE_MARKER, "config", "rtl", "tb", "sdc", "docs", "filelists"]),
+                sorted([LOCK_FILENAME, WORKSPACE_MARKER, "config", "rtl", "tb", "sdc", "docs", ".plm", "flist.f"]),
             )
 
     @mock.patch("plm.core.verible.find_verible", return_value=None)
@@ -446,8 +446,8 @@ class ExporterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             workspace = Path(td)
             exporter.export_all(plan, workspace / "rtl")
-            rtl = json.loads((workspace / "filelists" / "rtl-manifest.json").read_text())
-            tb = json.loads((workspace / "filelists" / "tb-manifest.json").read_text())
+            rtl = json.loads((workspace / ".plm" / "rtl-manifest.json").read_text())
+            tb = json.loads((workspace / ".plm" / "tb-manifest.json").read_text())
             for field in (
                 "generation_key",
                 "config_hash",
@@ -494,7 +494,7 @@ class ExporterTests(unittest.TestCase):
             workspace = Path(td)
             result = generate(config_dir, workspace / "rtl", options)
             for index, corruption in enumerate(corruptions):
-                manifest_path = workspace / "filelists" / "rtl-manifest.json"
+                manifest_path = workspace / ".plm" / "rtl-manifest.json"
                 if corruption is None:
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     manifest["files"]["../outside.sv"] = "0" * 64
@@ -514,6 +514,34 @@ class ExporterTests(unittest.TestCase):
                         repaired.plan, workspace, verify_files=True
                     )
                 )
+
+    @mock.patch("plm.core.verible.find_verible", return_value=None)
+    def test_legacy_filelists_are_readable_and_migrated_on_regenerate(self, _formatter):
+        config_dir = sample_config("bifurcate")
+        options = GenerationOptions(quiet=True)
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            generate(config_dir, workspace / "rtl", options)
+            # Simulate an older generated workspace: move manifests + flist into filelists/
+            legacy_dir = workspace / "filelists"
+            legacy_dir.mkdir()
+            for kind in exporter.OUTPUT_DIRS:
+                src = exporter.manifest_path(workspace, kind)
+                src.replace(exporter.legacy_manifest_path(workspace, kind))
+            (workspace / ".plm").rmdir()
+            (workspace / "flist.f").replace(legacy_dir / "flist.f")
+            (workspace / "docs" / "notes.md").write_text("keep me", encoding="utf-8")
+
+            legacy_manifests = exporter.read_manifests(workspace)
+            self.assertEqual(set(legacy_manifests), set(exporter.OUTPUT_DIRS))
+
+            migrated = generate(config_dir, workspace / "rtl", options)
+            self.assertTrue(migrated.generated)
+            self.assertFalse(legacy_dir.exists())
+            self.assertTrue((workspace / "flist.f").is_file())
+            for kind in exporter.OUTPUT_DIRS:
+                self.assertTrue(exporter.manifest_path(workspace, kind).is_file())
+            self.assertEqual((workspace / "docs" / "notes.md").read_text(encoding="utf-8"), "keep me")
 
 
 class GenerationPlanTests(unittest.TestCase):
@@ -622,9 +650,11 @@ class GenerationPlanTests(unittest.TestCase):
                     sel_gen = (root / "rtl/src/pipe_lane_sel_gen.sv").read_text(encoding="utf-8")
                     self.assertNotIn("SEL_SYNC", sel_gen)
                     self.assertNotIn(".SYNC(", sel_gen)
-                    self.assertEqual("pipe_lane_sel_sync #" in sel_gen, dpr)
-                    if not dpr and pclk_mode == "pclk_as_phy_input":
-                        self.assertIn("assign seltgt_g1_l4 = dec_tgt.g1;", sel_gen)
+                    self.assertEqual(("u_sel_sync_" in sel_gen or "u_seltgt_sel_sync_" in sel_gen), dpr)
+                    if pclk_mode == "pclk_as_phy_input":
+                        self.assertIn("u_rxclk_sel_sync_", sel_gen)
+                        if not dpr:
+                            self.assertIn("assign seltgt_g1_l4 = dec_tgt.g1;", sel_gen)
                     for module in ("pipe_lane_mapper", "pipe_lane_mapper_connection"):
                         text = (root / "rtl/src" / f"{module}.sv").read_text(encoding="utf-8")
                         self.assertNotIn("SEL_SYNC", text)

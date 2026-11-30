@@ -93,6 +93,6 @@ class ConnectionBusTypeTests(unittest.TestCase):
                      if path.is_file() and path.name != 'manifest.json'}
             changed = {path.as_posix() for path in before if before[path] != after[path]}
             self.assertEqual(changed, {'rtl/src/pipe_lane_mapper_connection.sv'})
-            manifest = json.loads((root / 'filelists/rtl-manifest.json').read_text())
+            manifest = json.loads((root / '.plm/rtl-manifest.json').read_text())
             self.assertEqual(manifest['options']['bus_type'], 'flat')
             self.assertFalse(generate(root / 'config', root / 'rtl', flat_options).generated)

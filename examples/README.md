@@ -1,7 +1,7 @@
 # 可编辑示例（Starsky 四种架构/DPR 组合）
 
 更新日期：2026-11-30。每套示例的输入位于 `<示例>/config/`；生成后同级出现
-`rtl/`、`tb/`、`sdc/`、`docs/` 和 `filelists/`，生成产物不进入版本管理。自动测试使用独立的
+`rtl/`、`tb/`、`sdc/`、`docs/`、`flist.f` 和 `.plm/`，生成产物不进入版本管理。自动测试使用独立的
 [`tests/fixtures/`](../tests/fixtures/README.md)，不会覆盖这里的配置。
 
 四套示例共用同一份 8 lane、4 controller、3 mode 的 Starsky 配置（`pcie0/1/2/3` 最大宽度分别为 `×8 / ×2 / ×4 / ×2`，`mode=3` 非法）：
@@ -39,8 +39,8 @@ CLI 不读取 `config/gen_flags.txt`；该文件只记忆 Qt 中保存的生成�
 
 安装 GNU Make 的环境可使用 `make list`、`make <示例>` 或 `make`。
 顶层 [Makefile](../Makefile) 已为上述四套示例分别配置 `SETFLAGS_*`。Windows 未安装 Make 时，
-直接使用以上 CLI 命令；`make clean` 删除示例的 `rtl/`、`tb/`、`sdc/`、`filelists/`
-及 `docs/clock_tree.svg`、`docs/clock_mode*.svg`、`docs/rst_mux.svg`，保留 `docs/` 中其他资料。
+直接使用以上 CLI 命令；`make clean` 删除示例的 `rtl/`、`tb/`、`sdc/`、`flist.f`、`.plm/`（含兼容清理旧 `filelists/`）
+及 `docs/clock_tree.svg`、`docs/rx_clk_tree.svg`、`docs/clock_mode*.svg`、`docs/rst_mux.svg`，保留 `docs/` 中其他资料。
 Windows 也可执行 `uv run python scripts/clean_outputs.py examples/<示例>`。
 
 - Qt 自动发现 `examples/`，仍兼容已有旧 `test/`、`configs/` 下的工作区，也可通过“打开项目”选择任意外部工作区。

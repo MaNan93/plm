@@ -42,8 +42,12 @@ class CombClockMuxTests(unittest.TestCase):
                     muxes = re.findall(r"pipe_lane_clk_mux u_" + prefix + r"\w*\s*\(", source)
                     self.assertEqual(len(muxes), 1, source)
                     self.assertNotIn("_chain", source)
-                    self.assertNotIn("pipe_lane_clk_gate", source)
+                    self.assertNotIn("u_pclk_gate_", source)
                     self.assertNotIn("pipe_lane_clk_or", source)
+                    if mode == "pclk_as_phy_output":
+                        self.assertNotIn("pipe_lane_clk_gate", source)
+                    else:
+                        self.assertIn("pipe_lane_clk_gate u_rxclk_gate_g1_l1_b", source)
 
     @unittest.skipUnless(os.environ.get("PLM_RUN_RTL_SIM") == "1",
                          "set PLM_RUN_RTL_SIM=1 to run VCS")
@@ -103,9 +107,10 @@ endmodule
                 (root / "pkg.sv").write_text(rtl.gen_pkg(cfg), encoding="utf-8")
                 (root / "clk.sv").write_text(rtl.gen_clk_mux(cfg, mode), encoding="utf-8")
                 shutil.copy2(COMMON_DIR / "pipe_lane_clk_mux.sv", root / "mux.sv")
+                shutil.copy2(COMMON_DIR / "pipe_lane_clk_gate.sv", root / "gate.sv")
                 ports = (
                     ".rx_clk(rx), .ctrla_pclk(pa), .ctrlb_pclk(pb), "
-                    ".seltgt_g1_l1(sel), "
+                    ".seltgt_g1_l1(sel), .rxclk_en_g1_l1(sel), "
                     ".phy_pclk(pout), .ctrla_rx_clk(ra), .ctrlb_rx_clk(rb)"
                     if phy_input else
                     ".phy_pclk_out(rx), .sel_tgt(owners), .ctrl_pclk(ra), .phy_pclk_in(pout)"
@@ -122,21 +127,24 @@ module clock_check;
   pipe_lane_clk_router dut (REPLACE_PORTS);
   initial begin
     for (bits=0; bits<32; bits=bits+1) begin
-      rx=bits & 3; pa=(bits >> 2) & 3; pb=bits >> 4;
-      // Change selection while clock source levels remain fixed, including high levels.
+      pa=(bits >> 2) & 3; pb=bits >> 4;
+      // Change selection while clock source levels remain fixed, including high levels;
+      // in PHY_INPUT mode lower rx[1] before each sel transition so rx_clk gates latch cleanly.
       for (turn=0; turn<6; turn=turn+1) begin
+        if (PHY_INPUT) begin rx=(bits & 1); #1; end
         case (turn)
           0,5: sel=1;
           1,4: sel=2;
           2: sel=0;
           3: sel=3;
         endcase
+        if (PHY_INPUT) begin #1; rx=bits & 3; end
         #1;
         expected_rb=0;
         if (PHY_INPUT) begin
           expected_out=(pa & 1) | (((sel & 1) ? (pa >> 1) : pb) << 1);
-          expected_ra=rx;
-          expected_rb=(rx >> 1);
+          expected_ra=(rx & 1) | (((sel & 1) ? (rx >> 1) : 0) << 1);
+          expected_rb=(sel & 2) ? (rx >> 1) : 0;
         end else begin
           expected_out=(rx & 1) | (((sel & 1) ? (rx & 1) : (rx >> 1)) << 1);
           expected_ra=rx;
@@ -152,5 +160,6 @@ endmodule
 '''.replace("REPLACE_ARCH", "1" if phy_input else "0").replace(
                     "REPLACE_UNUSED", "" if phy_input else "assign rb = 1'b0;").replace("REPLACE_PORTS", ports)
                 (root / "check.sv").write_text(source, encoding="utf-8")
-                run_vcs(self, root, 'clock_check', ['pkg.sv', 'mux.sv', 'clk.sv', 'check.sv'],
+                files = ['pkg.sv', 'mux.sv', 'clk.sv', 'check.sv'] + (['gate.sv'] if phy_input else [])
+                run_vcs(self, root, 'clock_check', files,
                         'COMB_CLOCK_RESULT: PASS')

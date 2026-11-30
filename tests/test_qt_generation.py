@@ -145,7 +145,7 @@ class GenerationIntegrationTests(unittest.TestCase):
         self.assertEqual(controller.generation_state, "up_to_date")
         run.assert_not_called()
         manifest = json.loads(
-            (controller.current_project.config_dir.parent / "filelists/rtl-manifest.json").read_text()
+            (controller.current_project.config_dir.parent / ".plm/rtl-manifest.json").read_text()
         )
         self.assertEqual(manifest["formatter"]["engine"], "none")
 
@@ -308,7 +308,7 @@ class GenerationIntegrationTests(unittest.TestCase):
             wait_for_idle(self.app)
         self.assertEqual(controller.generation_state, "up_to_date")
         self.assertIn("--column_limit=96", calls[-1][0])
-        manifest = json.loads((controller.current_project.config_dir.parent / "filelists/rtl-manifest.json").read_text())
+        manifest = json.loads((controller.current_project.config_dir.parent / ".plm/rtl-manifest.json").read_text())
         self.assertEqual(manifest["formatter"]["flags"], {"column_limit": "96"})
         self.assertNotIn("verible", (controller.current_project.config_dir / "gen_flags.txt").read_text())
 

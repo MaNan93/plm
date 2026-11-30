@@ -7,6 +7,50 @@
 
 ## 3.0.9（2026-11-30）
 
+### 2026-11-30：`serdes` 未使用 `rx_clk` 门控关断、独立 `rx_clk_tree.svg` 与工作区 `flist.f` / `.plm/` 迁移
+
+- `src/plm/core/generator/rtl.py`：`serdes`（`pclk_as_phy_input`）下，无论是否开启 `--dpr`，
+  所有可切换 lane（非 `direct` group，以及 `--dpr` 下的全部 group）都在 `pipe_lane_sel_gen`
+  中例化以 `rx_clk[lane_idx]` 为时钟的 `pipe_lane_sel_sync`（`u_rxclk_sel_sync_gN_lL`），
+  将 `seltgt_gN_lL` 同步进 `rx_clk[lane_idx]` 域生成 `rxclk_en_gN_lL`。
+- `pipe_lane_clk_router` 为上述可切换通路的每个候选 `{c}_rx_clk[port]` 以及 `--dpr` 下的
+  `dpr_rx_clk[lane_idx]` 例化 `pipe_lane_clk_gate`（`u_rxclk_gate_gN_lL_b*` /
+  `u_rxclk_gate_gN_lL_dpr`），使当前未拥有该 lane 的控制器端口与未接管时的 DPR
+  `rx_clk` 门控关断为 `0`；未开启 `--dpr` 的固定 `direct` group 保持直连，从未映射端口
+  维持 `1'b0`。`pipe_lane_mapper` 中 `u_data_p2m` 同步连接 `rxclk_en_gN_lL` 以与 RX 时钟
+  归属保持同域；`original_pipe`（`pclk_as_phy_output`）输出保持字节级不变。
+- `src/plm/core/generator/tb.py`：恢复 NOV 监测中基于 `rxclk_en_g*` 的 `chk_p2m` 条件；
+  在 `check_mode()` 校验当前未分配 PHY lane 的 `{c}_rx_clk[p] === 1'b0` 及稳态 `dpr_rx_clk === '0`；
+  在 `check_dpr()` 校验接管期间原 owner `{c}_rx_clk[op] === 1'b0`、未接管与释放后 `dpr_rx_clk` 关断。
+- `src/plm/core/generator/clock_diagram.py`、`src/plm/core/exporter.py`、`scripts/clean_outputs.py`：
+  `serdes` 模式下将 `rx_clk` 原理图拆分为独立的 `docs/rx_clk_tree.svg`（仅展示 `rx_clk[] -> {c}_rx_clk[]`
+  及 DPR 下的 `dpr_rx_clk[]`），`docs/clock_tree.svg` 仅保留 `phy_pclk` 路由；`original_pipe`
+  模式不生成 `rx_clk_tree.svg` 且输出字节不变。同步纳入 manifest 校验、缺失/篡改修复、架构切换清理与
+  `README.md` / `src/plm/docs/tool_usage.md`。
+- 同步更新 `src/plm/core/clocking.py`、`tests/test_dpr_phy_input.py`、`tests/test_comb_clock_mux.py`、
+  `tests/test_clock_artifacts.py`、`tests/test_clean_outputs.py`、`tests/test_core.py`、
+  `tests/fixtures/samples/maxpclk/expected.json`（新增 `docs/rx_clk_tree.svg` 并更新 `maxpclk` 产物哈希，
+  `bifurcate`/`dpr`/`finegrain` 保持不变）、`docs/design_notes.md`，
+  并重新生成四套 `examples/starsky_*`。
+- `flist.f` 与 manifest 目录迁移（`src/plm/core/generator/rtl.py`、`src/plm/core/tb_makefile.mk`、
+  `src/plm/core/exporter.py`、`src/plm/frontend/qt/services/workspaces.py`、`scripts/clean_outputs.py`）：
+  `flist.f` 改为直接生成在工作区根目录（内容路径相对工作区根目录，即 `rtl/common/*`、`rtl/src/*`；
+  `tb/makefile` 改用 `-F ../flist.f`）；各输出的 `*-manifest.json` 迁入工作区 `.plm/` 目录。
+  读取与展示继续向后兼容已生成旧工程的 `filelists/*-manifest.json`（并受同等的路径安全校验保护）；
+  在新版本重新生成时会在原子提交中删除旧 `filelists/` 目录并产出新的 `flist.f` 与 `.plm/*-manifest.json`
+  （若安装失败则回滚恢复旧 `filelists/`）。
+- 同步更新 `README.md`、`examples/README.md`、`src/plm/docs/tool_usage.md`、`src/plm/docs/qt_frontend_guide.md`、
+  `scripts/check_wheel.py`、`.gitignore`、`tests/test_generation_regressions.py`、`tests/test_core.py`、
+  `tests/test_clean_outputs.py`、`tests/test_clock_artifacts.py`、`tests/test_generation_prefixes.py`、
+  `tests/test_dpr_phy_input.py`、`tests/test_connection_bus_type.py`、`tests/test_qt_generation.py`、
+  `tests/test_workspace_artifact_listing.py` 及全部四套 `tests/fixtures/samples/*/expected.json`
+  （仅移除 `filelists/flist.f` 并改为根目录 `flist.f`，其余 RTL/TB/SDC/SVG 基线不变）。
+- 验证（本提交尚未重新构建发行 wheel）：全量 `uv run python -m unittest discover -s tests -v`
+  （`QT_QPA_PLATFORM=offscreen`）运行 461 项，456 项通过、4 项 `PLM_RUN_RTL_SIM=1` VCS 仿真跳过，
+  1 项 `test_controller_table_fixed_dimensions_and_whole_row_hover` 在 `offscreen` 下像素对比失败；
+  随后在常规 Windows Qt 环境下单独重跑 `test_qt_frontend.py` 全部 45 项通过（含该用例）。
+  `git diff --check` 通过；未运行 VCS/DC。
+
 ### 2026-11-30：生成 `rst_mux` 复位原理图、统一 `u_clk_router` 命名并精简 `pipe_lane_sel_sync`
 
 - 新增 `plm.core.generator.rst_diagram`，直接解析生成的 `pipe_lane_rst_mux` RTL，

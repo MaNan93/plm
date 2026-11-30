@@ -30,7 +30,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path.resolve()
 
-    def manifests(self, rtl_files, tb_files, sdc_files=()):
+    def manifests(self, rtl_files, tb_files, sdc_files=(), folder=".plm"):
         for kind, files in (("rtl", rtl_files), ("tb", tb_files), ("sdc", sdc_files), ("docs", ())):
             manifest = {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
@@ -43,7 +43,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
                 "design": {},
                 "files": {name: "3" * 64 for name in files},
             }
-            self.file(f"filelists/{kind}-manifest.json", json.dumps(manifest))
+            self.file(f"{folder}/{kind}-manifest.json", json.dumps(manifest))
 
     def safe_reads(self):
         read_text = Path.read_text
@@ -86,6 +86,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         self.file("tb/csrc/huge_generated_source.sv")
         self.file("tb/simv.daidir/large_database")
         self.file("tb/waves.fsdb")
+        flist = self.file("flist.f", "rtl/src/generated.sv\n")
         self.manifests(["src/generated.sv", "missing.sv"], ["bench.sv"], ["pipe_lane_mapper.sdc"])
         with patch(
             "plm.frontend.qt.services.workspaces.os.walk",
@@ -93,8 +94,23 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         ):
             files = self.service.output_files(self.project)
         self.assertEqual(files, sorted([
-            generated, bench, constraint,
-            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
+            generated, bench, constraint, flist,
+            self.root / ".plm/rtl-manifest.json", self.root / ".plm/tb-manifest.json", self.root / ".plm/sdc-manifest.json", self.root / ".plm/docs-manifest.json",
+        ]))
+
+    def test_legacy_filelists_manifests_still_list_managed_files(self):
+        generated = self.file("rtl/src/generated.sv")
+        legacy_flist = self.file("filelists/flist.f", "../rtl/src/generated.sv\n")
+        self.manifests(["src/generated.sv"], [], folder="filelists")
+        with patch(
+            "plm.frontend.qt.services.workspaces.os.walk",
+            side_effect=AssertionError("Valid legacy manifests must avoid recursive scanning"),
+        ):
+            files = self.service.output_files(self.project)
+        self.assertEqual(files, sorted([
+            generated, legacy_flist,
+            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json",
+            self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
         ]))
 
     def test_legacy_scan_prunes_simulator_directories_and_ignores_waveforms(self):
@@ -137,7 +153,7 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
         self.assertNotIn(outside, files)
         self.assertEqual(files, sorted([
             generated, bench,
-            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
+            self.root / ".plm/rtl-manifest.json", self.root / ".plm/tb-manifest.json", self.root / ".plm/sdc-manifest.json", self.root / ".plm/docs-manifest.json",
         ]))
 
     def test_external_file_link_is_not_returned_from_a_valid_manifest(self):
@@ -151,14 +167,14 @@ class WorkspaceArtifactListingTests(unittest.TestCase):
             files = self.service.output_files(self.project)
         self.assertEqual(files, sorted([
             generated, bench,
-            self.root / "filelists/rtl-manifest.json", self.root / "filelists/tb-manifest.json", self.root / "filelists/sdc-manifest.json", self.root / "filelists/docs-manifest.json",
+            self.root / ".plm/rtl-manifest.json", self.root / ".plm/tb-manifest.json", self.root / ".plm/sdc-manifest.json", self.root / ".plm/docs-manifest.json",
         ]))
 
     def test_external_manifest_link_is_not_read(self):
         generated = self.file("rtl/src/generated.sv")
         bench = self.file("tb/bench.sv")
         self.manifests(["src/generated.sv"], ["bench.sv"])
-        source = self.root / "filelists/rtl-manifest.json"
+        source = self.root / ".plm/rtl-manifest.json"
         outside = self.base / "outside-manifest.json"
         outside.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
         with self.external_link(source, outside), self.safe_reads():

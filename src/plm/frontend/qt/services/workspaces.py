@@ -4,7 +4,17 @@ from io import StringIO
 import os
 from pathlib import Path
 
-from plm.core.exporter import MANIFEST_NAME, OUTPUT_DIRS, manifest_path, output_set_matches_plan, read_manifests
+from plm.core.exporter import (
+    FILELIST_NAME,
+    LEGACY_MANIFEST_DIR,
+    MANIFEST_DIR,
+    MANIFEST_NAME,
+    OUTPUT_DIRS,
+    legacy_manifest_path,
+    manifest_path,
+    output_set_matches_plan,
+    read_manifests,
+)
 from plm.core.gen_flags import GenerationOptions
 from plm.core.locking import workspace_lock
 from plm.core.service import generate
@@ -119,9 +129,12 @@ class WorkspaceService:
     def output_files(self, project):
         root = self._root(project).resolve()
         folders = {kind: (root / kind).resolve() for kind in OUTPUT_DIRS}
+        use_new = (root / MANIFEST_DIR).exists() or (root / MANIFEST_DIR).is_symlink()
+        manifest_dir = root / (MANIFEST_DIR if use_new else LEGACY_MANIFEST_DIR)
+        path_fn = manifest_path if use_new else legacy_manifest_path
         safe_manifests = all(
             folder.is_relative_to(root)
-            and manifest_path(root, kind).resolve().is_relative_to(root / "filelists")
+            and path_fn(root, kind).resolve().is_relative_to(manifest_dir)
             for kind, folder in folders.items()
         )
         manifests = read_manifests(root) if safe_manifests else {}
@@ -152,8 +165,14 @@ class WorkspaceService:
                     resolved = path.resolve()
                     if resolved.is_relative_to(folder) and resolved.is_file():
                         files.append(resolved)
-        metadata = root / "filelists"
-        if metadata.resolve().is_relative_to(root) and metadata.is_dir():
-            files.extend(path.resolve() for path in metadata.iterdir()
-                         if path.is_file() and path.resolve().is_relative_to(metadata))
+        flist = root / FILELIST_NAME
+        if flist.is_file() and flist.resolve().is_relative_to(root):
+            files.append(flist.resolve())
+        for meta_name in (MANIFEST_DIR, LEGACY_MANIFEST_DIR):
+            metadata = root / meta_name
+            if metadata.resolve().is_relative_to(root) and metadata.is_dir():
+                files.extend(
+                    path.resolve() for path in metadata.iterdir()
+                    if path.is_file() and path.resolve().is_relative_to(metadata)
+                )
         return sorted(set(files))
