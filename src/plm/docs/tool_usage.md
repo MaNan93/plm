@@ -1,10 +1,11 @@
 # PIPE Lane Mapper 生成器使用文档
 
 本文档说明如何用统一的 `plm` 命令行工具，从配置文件生成 PIPE lane mapper
-的 RTL、testbench、时钟 SDC 和 SVG 时钟图：项目布局、配置文件格式、命令行参数、常用工作流。
+的 RTL、testbench、时钟 SDC 和 SVG 原理图（时钟图与 `rst_mux` 复位图）：项目布局、配置文件格式、命令行参数、常用工作流。
 
 每次 Generate 按以下目录输出：`rtl/` 仅包含 RTL 源文件，`tb/` 保存 testbench，
-`sdc/pipe_lane_mapper.sdc` 是唯一时钟约束，`docs/` 保存时钟 SVG，`filelists/` 保存
+`sdc/pipe_lane_mapper.sdc` 是唯一时钟约束，`docs/` 保存时钟图（`clock_tree.svg`、`clock_modeN.svg`）
+与复位多路选择图（`rst_mux.svg`），`filelists/` 保存
 `flist.f` 和各输出的 `*-manifest.json`。不再生成 `mode*.sdc`，不对 mode 写 set_case_analysis。
 统一 SDC 保留全部合法时钟候选与选择输出处的互斥关系；共享反馈 pin 共用时钟对象。
 使用前按文件头替换实例路径与顶层已有时钟名；周期、IO 预算和复位例外由顶层决定。
@@ -20,8 +21,8 @@ plm export-png <workspace>/docs/clock_tree.svg -o clock_tree.png --scale 2
 
 ```bash
 uv sync --locked
-uv run plm validate --config dpr
-uv run plm generate --config dpr --dpr
+uv run plm validate --config starsky_original_nodpr
+uv run plm generate --config starsky_original_dpr --dpr
 uv run plm-gui     # Qt 桌面前端
 ```
 
@@ -30,10 +31,12 @@ uv run plm-gui     # Qt 桌面前端
 本文后续的 `plm ...` 命令面向已安装环境；源码环境在命令前加 `uv run`。
 安装含 Qt 依赖的发行包后，也可直接运行 `plm -gui` 或 `plm-gui`。
 
-可编辑示例位于 `examples/<SET>/config/`，自动回归输入位于 `tests/fixtures/`。
+可编辑示例位于 `examples/<SET>/config/`（当前包含 `starsky_original_nodpr`、`starsky_original_dpr`、
+`starsky_serdes_nodpr`、`starsky_serdes_dpr` 四套 Starsky 组合），自动回归输入位于 `tests/fixtures/`。
 `--config` 可接受示例名称、工作区根目录或其 `config/` 路径。例如
-`--config dpr`、`--config examples/dpr`、`--config examples/dpr/config` 均指向
-同一套输入。旧脚本中的 `test/<SET>` 路径需改为 `examples/<SET>`，按名称调用不变。
+`--config starsky_original_dpr`、`--config examples/starsky_original_dpr`、
+`--config examples/starsky_original_dpr/config` 均指向同一套输入。旧脚本中的 `test/<SET>`
+路径需改为 `examples/<SET>` 或您自己的工作区路径。
 安装包不附带仓库示例，安装包用户请传入自己的工作区路径。
 
 - `plm generate --config <SET>` —— 使用同一组参数生成 RTL 和 testbench
@@ -112,7 +115,7 @@ CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要
 ### 0.5 工具替你保证了什么
 
 - **自动分组**。owner 序列完全相同的 lane 会被归成一组，一组共用一套 NOV。
-  `examples/bifurcate` 16 条 lane 只分出 4 组、其中 3 组需要 NOV，不是 16 套。
+  `tests/fixtures/samples/bifurcate` 16 条 lane 只分出 4 组、其中 3 组需要 NOV，不是 16 套。
 - **只扰动真正变化的部分**。mode 切换时，owner 没变的组完全不受影响，时钟不停、数据不断。
 - **切换无重叠**（开 DPR 时）。每组一个 `pipe_lane_sel_sync`，保证任何时刻最多一个候选被使能。
   不开 DPR 时选择信号是 `mode` 的组合译码，没有这层保护，靠“只在复位期间切 mode”保证，见 0.6 节。
@@ -208,7 +211,7 @@ PCLK/RXCLK、复位和 M2P/P2M 数据通路；该 Group 上已经工作的 PCIe 
 还有四条不报错、但用之前要知道：
 
 - **不校验 PCIe 宽度合法性**。工具允许任意宽度，x3 / x5 / x6 都能生成；
-  真实 PCIe 只允许 2 的幂（x1/x2/x4/x8/x16/x32）。`examples/finegrain` 这类配置是用来压生成器的，
+  真实 PCIe 只允许 2 的幂（x1/x2/x4/x8/x16/x32）。`tests/fixtures/samples/finegrain` 这类配置是用来压生成器的，
   不是真实拓扑。
 - **选择方式由 `--dpr` 决定，不是独立参数**。开 DPR 时选择信号经同步器（`sync`），不开时为
   组合直通（`comb`）。不开 DPR 时归属只随 `mode` 变化，因此**只能在受影响的 lane 处于复位时
@@ -241,7 +244,11 @@ plm/
 │     │  ├─ workspace.py      CSV/工作区读写（供 Qt 前端编辑器使用）
 │     │  ├─ generator/
 │     │  │  ├─ rtl.py           纯文本生成：RTL 各模块的 gen_* 函数
-│     │  │  └─ tb.py            纯文本生成：testbench 的 gen_tb()
+│     │  │  ├─ tb.py            纯文本生成：testbench 的 gen_tb()
+│     │  │  ├─ sdc.py           时钟 SDC 约束生成
+│     │  │  ├─ clock_diagram.py 时钟树与分模式 SVG 生成
+│     │  │  ├─ rst_diagram.py   pipe_lane_rst_mux SVG 生成
+│     │  │  └─ schematic.py     EDA 原理图符号与曼哈顿布线渲染
 │     │  ├─ exporter.py       Manifest、自检及 export_all() 事务化写入
 │     │  ├─ tb_makefile.mk    仿真用 makefile 模板，生成时复制到 tb/ 下
 │     │  └─ common/           手写公共模块，生成时复制到 rtl/common/
@@ -264,7 +271,7 @@ plm/
 │  ├─ rtl/          仅 RTL 源文件（src/、common/）
 │  ├─ tb/           testbench 与 VCS makefile
 │  ├─ sdc/          唯一约束 pipe_lane_mapper.sdc
-│  ├─ docs/         时钟 SVG/PNG 和工程文档
+│  ├─ docs/         时钟与 rst_mux SVG/PNG 和工程文档
 │  └─ filelists/    flist.f 与各输出的 *-manifest.json
 └─ Makefile
 ```
@@ -413,7 +420,7 @@ plm generate --config <SET> [其它参数]
 | 模式 | PCLK 主路径 | 返回/反馈路径 | DPR |
 |---|---|---|---|
 | `pclk_as_phy_output` | PHY 的 `phy_pclk_out[]` 经 Mapper 选为 controller 的标量 `ctrl_pclk` | 选出的时钟回灌到当前 owner 的 `phy_pclk_in[]` | Mapper 从当前 mask 中最低编号 lane 的 PHY PCLK 派生 `dpr_pclk` |
-| `pclk_as_phy_input` | controller 的逐 lane `{c}_pclk[]` 经 Mapper 送到 `phy_pclk[]` | PHY 的逐 lane `rx_clk[]` 经 Mapper 送回 `{c}_rx_clk[]` | 外部必须提供自由运行的 `dpr_pclk`，Mapper 输出 `dpr_rx_clk[]` |
+| `pclk_as_phy_input` | controller 的逐 lane `{c}_pclk[]` 经 Mapper 送到 `phy_pclk[]` | PHY 的逐 lane `rx_clk[]` 直连送回对应 `{c}_rx_clk[]` | 外部必须提供自由运行的 `dpr_pclk`，Mapper 输出 `dpr_rx_clk[]` |
 
 因此，前者主要按 Group 选择时钟；后者的 PCLK 和返回的 RXCLK 都必须按
 物理 lane 独立路由和同步。两种模式生成的端口不兼容，必须与实际 PHY 宏
@@ -446,14 +453,14 @@ plm generate --config <SET> [其它参数]
 |---|---|
 | `make` / `make all` | 生成所有配置集 |
 | `make -k` | 出错后继续处理其余配置集 |
-| `make <SET>` | 生成一套配置，如 `make bifurcate` |
+| `make <SET>` | 生成一套配置，如 `make starsky_original_nodpr` |
 | `make list` | 列出参与生成的配置集 |
 | `make clean` | 清理所有配置集的生成物 |
 | `make clean-<SET>` | 清理指定配置集 |
 
 `GENFLAGS` 追加到本次 make 涉及的每一个 `plm generate` 命令；
 `SETFLAGS_<SET>` 保存某套样例所需的非默认参数。
-当前 `dpr` 追加 `--dpr`，`maxpclk` 追加 `--arch serdes --pclk-mode pclk_as_phy_input`。
+当前四套 Starsky 组合分别在顶层 `Makefile` 中配置了对应的 `--arch`、`--pclk-mode` 与 `--dpr`。
 Makefile 需要 GNU Make；未安装 Make 时可使用相同参数直接调用 CLI。
 
 ## 6. 仿真

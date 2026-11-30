@@ -12,8 +12,8 @@ Run from the plm repository (Python 3.12 recommended):
     uv run plm --help
     uv run plm generate --help
     uv run plm validate --help
-    uv run plm validate --config dpr
-    uv run plm generate --config dpr --dpr
+    uv run plm validate --config starsky_original_nodpr
+    uv run plm generate --config starsky_original_dpr --dpr
     uv run plm-gui
     uv run plm-gui --help
 
@@ -111,8 +111,8 @@ def cmd_generate(argv):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Run from the plm repository:\n"
-            "  uv run plm generate --config dpr --dpr\n"
-            "  uv run plm generate --config bifurcate --module-prefix demo --file-prefix gen"
+            "  uv run plm generate --config starsky_original_dpr --dpr\n"
+            "  uv run plm generate --config starsky_original_nodpr --module-prefix demo --file-prefix gen"
         ),
     )
     _add_config_arg(parser)
@@ -160,7 +160,7 @@ def cmd_validate(argv):
         prog="plm validate",
         description="Parse and validate a PIPE lane mapper config set",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Run from the plm repository:\n  uv run plm validate --config dpr",
+        epilog="Run from the plm repository:\n  uv run plm validate --config starsky_original_nodpr",
     )
     _add_config_arg(parser)
     args = parser.parse_args(argv)

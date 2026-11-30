@@ -49,7 +49,7 @@ class PerstResetTests(unittest.TestCase):
                         self.assertIn(".phy_perst_n  (phy_perst_n)", wrapper)
                         self.assertIn(".ctrla_perst_n (ctrla_perst_n)", wrapper)
                         # PERST routes a reset output; it does not reset clock selection.
-                        for instance in ("u_sel_gen", "u_clk_mux"):
+                        for instance in ("u_sel_gen", "u_clk_router"):
                             ports = top.split(f") {instance} (", 1)[1].split(");", 1)[0]
                             self.assertNotIn("perst_n", ports)
 

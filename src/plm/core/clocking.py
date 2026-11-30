@@ -98,13 +98,13 @@ def build_clock_model(plan, mode=None):
                     add(f"phy{lane}_from_dpr", dpr_source, (f"phy_pclk[{lane}]",), family,
                         f"PHY lane{lane} PCLK：DPR")
                 rx = root(f"rx_clk[{lane}]", f"RXCLK{lane}")
-                for cid in candidates(group):
+                for cid in group.cands:
                     selected = next(m for m in plan.modes if group.owners[m] == cid)
                     ctrl_lane = plan.mapping[selected][lane][1]
                     controller = plan.controllers[cid]
                     add(f"c{cid}_rx{ctrl_lane}_from_phy{lane}", rx,
                         (f"{controller.lname}_rx_clk[{ctrl_lane}]",),
-                        f"c{cid}_rx{ctrl_lane}", f"PHY lane{lane} RXCLK -> {controller.name}[{ctrl_lane}]")
+                        label=f"PHY lane{lane} RXCLK -> {controller.name}[{ctrl_lane}]（直连）")
                 if dpr_source:
                     add(f"dpr_rx{lane}", rx, (f"dpr_rx_clk[{lane}]",), label=f"PHY lane{lane} RXCLK -> DPR")
     return ClockModel(tuple(sources.values()), tuple(routes), mode)

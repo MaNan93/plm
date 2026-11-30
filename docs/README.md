@@ -35,8 +35,8 @@ plm/
 均为可再生产物，不进入版本管理。`examples/` 供人工使用，`tests/fixtures/` 是回归
 基线，两者不能混用或自动同步覆盖。
 
-旧脚本中的 `test/<示例>` 路径改为 `examples/<示例>`。按名称调用的
-`--config dpr` 和 `make dpr` 不变；Qt 继续兼容已有的旧 `test/`、`configs/`
+旧脚本中的 `test/<示例>` 路径改为 `examples/<示例>` 或实际工作区路径。按名称调用的
+`--config starsky_original_dpr` 和 `make starsky_original_dpr` 等方式不变；Qt 继续兼容已有的旧 `test/`、`configs/`
 工作区。`examples/` 不随 wheel 或源码发行包分发。
 
 ## 常用检查

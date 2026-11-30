@@ -72,7 +72,7 @@ lane_count % g_min == 0                     # 否则无法被这个颗粒度均�
 len(controllers) == lane_count // g_min     # 数量必须与理想值一致
 ```
 
-现有的三套配置（`dpr`：颗粒度 3、4 controller；`bifurcate`：
+现有的三套回归基线配置（位于 `tests/fixtures/samples/`：`dpr`：颗粒度 3、4 controller；`bifurcate`：
 颗粒度 4、4 controller；`finegrain`：颗粒度 1、6 controller）均满足
 此式。
 
@@ -135,16 +135,15 @@ PIPE 规范允许两种截然不同的 PCLK 归属方式，两者互斥，一次
 
 ### 2.2 NOV 同步策略：`sync` / `comb` 两种
 
-`sel_tgt` / `seltgt_gN_lL` 最终都要经过 `pipe_lane_sel_sync`
-（`tool/common/pipe_lane_sel_sync.sv`）产生，其 `SYNC` 参数决定走
-哪种策略：
+`sel_tgt` / `seltgt_gN_lL` 仅在开 DPR 时经过 `pipe_lane_sel_sync`
+（`common/pipe_lane_sel_sync.sv`）同步；不开 DPR 时直接由 `dec_tgt` 组合直通：
 
-- `sync`（开 DPR 时，`SYNC=1'b1`）：真正的 non-overlap + 两级同步器，跨
-  时钟域安全，每次切换都会经过一段真实的全 0 窗口。
-- `comb`（不开 DPR 时，`SYNC=1'b0`）：`en` 直接等于 `tgt`，纯组合透传，
-  没有寄存器、没有同步。前提是**只在受影响的 lane 处于复位时切换
-  `mode`**：这样选择信号在 lane 工作期间是静态的，同步没有意义。在工作中
-  的 lane 上切 `mode`，多个分支可能短暂同时为 1，`pipe_lane_data_mux`
+- `sync`（开 DPR 时）：实例化 `pipe_lane_sel_sync`，提供真正的 non-overlap +
+  两级同步器，跨时钟域安全，每次切换都会经过一段真实的全 0 窗口。
+- `comb`（不开 DPR 时）：不实例化 `pipe_lane_sel_sync`，`sel_tgt` / `seltgt_gN_lL`
+  直接由 `dec_tgt` 组合直通，没有寄存器、没有同步。前提是**只在受影响的 lane
+  处于复位时切换 `mode`**：这样选择信号在 lane 工作期间是静态的，同步没有意义。
+  在工作中的 lane 上切 `mode`，多个分支可能短暂同时为 1，`pipe_lane_data_mux`
   会把两路数据相或。
 
 这条前提由生成的 testbench 落实（生成的可综合 RTL 里不放断言）：不开
@@ -157,15 +156,10 @@ DPR 时，testbench 按"拉低相关 controller 复位 → 切 `mode` → 释放
 变化，而 `mode` 只在复位期间切换；开 DPR 后 `v_lane_mask` 会在运行中
 变化，必须走 `sync`。
 
-这个策略是 `pipe_lane_mapper` 顶层的一个 `localparam`（`SEL_SYNC`），不是
-生成阶段写死进每个实例的字面量——`pipe_lane_sel_gen` 里所有数据路径的
-`pipe_lane_sel_sync`（`sel_tgt`/`seltgt_gN_lL` 那些）统一接到这一个
-参数上，值从顶层一路传下去。顶层和 connection 包装层把它（连同
-`NL`/`NC`）声明成 `localparam`，例化时不能覆盖；是否开 DPR 决定它的值。
-
-不开 DPR 时，PCLK、反馈时钟和 RXCLK 均为组合逻辑选择；RX 归属直接来自
-`dec_tgt`，不实例化 RX 选择同步器或时钟门控。只有开 DPR 时，RX 时钟域的
-`u_rxclk_sel_sync_*` 和派生 DPR 工作时钟的选择同步器才固定使用 `SYNC=1'b1`。
+不开 DPR 时，PCLK、反馈时钟、数据选择和 RXCLK 均为组合逻辑直通/选择，
+`pipe_lane_sel_gen` 不实例化 `pipe_lane_sel_sync` 或时钟门控。只有开 DPR 时，
+`pipe_lane_sel_sync` 才用于数据路径、`u_rxclk_sel_sync_*` 以及派生 DPR
+工作时钟的选择同步。
 
 这两种模式对 `safe_state`/`tie_off` 是否真正生效有直接影响，详见 4.4
 节。
@@ -201,7 +195,7 @@ pipe_lane_mapper_connection (可选的 flat 包装层，见下)
  └─ pipe_lane_mapper
      ├─ u_mode_dec   (pipe_lane_mode_dec)  mode 译码，纯组合输出 dec_tgt
      ├─ u_sel_gen    (pipe_lane_sel_gen)   各 group/lane 的 pipe_lane_sel_sync，输出同步后的选择信号
-     ├─ u_clk_mux    (pipe_lane_clk_router)   两套时钟架构各自的 PCLK 生成/路由 + 无毛刺切换
+     ├─ u_clk_router (pipe_lane_clk_router)   两套时钟架构各自的 PCLK 生成/路由 + 无毛刺切换
      ├─ u_rst_mux    (pipe_lane_rst_mux)   复位 mux，接 dec_tgt（未同步，随 mode 立即变化）
      ├─ data_m2p / data_p2m                按同步后的选择信号做数据汇聚/分发
      └─ pipe_lane_signal_pkg              公共参数/类型定义
@@ -237,7 +231,7 @@ lane。PHY→MAC 信号必须是 `perlane`，配置成 `shared` 会在生成前�
 每个 controller 自己的端口按它在 `controllers.csv` 里的 `max_width`
 各自定宽（不同 controller 可以不同宽）。
 
-**`pipe_lane_mapper`**（顶层 DUT）——localparam `NL`、`NC`、`SEL_SYNC`（由配置固定，例化时不可覆盖）
+**`pipe_lane_mapper`**（顶层 DUT）——localparam `NL`、`NC`（由配置固定，例化时不可覆盖）
 
 | 端口 | 方向 | 存在条件 | 说明 |
 |---|---|---|---|
@@ -267,7 +261,7 @@ controller 的 `mac2phy`/`phy2mac` struct 数组按 `pipe_signals.csv` 逐行拆
 的收缩成标量，见 3.1 节）；其余端口（`{c}_rst_n`/`{c}_pclk`/`{c}_rx_clk`/
 `mode`/时钟/复位/DPR）原样透传，命名和方向都不变。
 
-**`pipe_lane_sel_gen`**——parameter `NC`，`NL`（phy_as_phy_input 或 dpr 时才有）、`SEL_SYNC`
+**`pipe_lane_sel_gen`**——parameter `NC`，`NL`（phy_as_phy_input 或 dpr 时才有）
 
 | 端口 | 方向 | 存在条件 | 说明 |
 |---|---|---|---|
@@ -444,8 +438,8 @@ controller 自己**那条具体 lane** 的 `{c}_pclk[]` 采样，所以同步目
 BBM lane 单独建一棵 `pipe_lane_sel_sync`：
 
 ```systemverilog
-// pipe_lane_sel_gen 内部，每条 BBM lane 一个（不是每个 group 一个）：
-pipe_lane_sel_sync #(.N(n), .SYNC(sync_mode)) u_seltgt_sel_sync_gN_lL (
+// pipe_lane_sel_gen 内部（开 DPR 时），每条 BBM lane 一个（不是每个 group 一个）：
+pipe_lane_sel_sync #(.N(n)) u_seltgt_sel_sync_gN_lL (
     .branch_clk   ({ctrld_pclk[port_d], ctrlc_pclk[port_c], ...}),  // 每个候选自己在这条 lane 上的那条 ctrl lane
     .branch_rst_n (...),
     .tgt          (dec_tgt.gN),
@@ -494,25 +488,13 @@ cell）——多路已经无毛刺的时钟合成一路，在通用标准单元�
 随便一个 OR cell 就能保证时序收敛的，需要专门的时钟树单元，跟"门控
 时钟不能用普通 AND"是同一类考量。这个模块在两套时钟架构里通用。
 
-**`rx_clk`：独立的第三个时钟域，需要自己单独一棵同步树。**
-`{c}_rx_clk[]` 的路由拓扑和 `{c}_pclk[]` 一样（同一个 mode 下、同一个
-owner、同一个 ctrl lane 下标），但 `rx_clk[l]` 是这条物理 lane 自己的 PHY CDR
-恢复时钟，跟 `{c}_pclk` 没有固定相位关系，是一个完全独立
-的时钟域——不能直接拿同步进 `{c}_pclk` 域的 `seltgt_gN_lL` 去门控
-`rx_clk[l]`，那样 `rx_clk[l]` 相对这个使能信号仍然是异步的，
-`pipe_lane_clk_gate` 的锁存器要求 `en` 必须已经同步进 `clk_in`（这里
-就是 `rx_clk[l]`）自己的域（详见 4.1 节的 CDC 基本原则），否则一样
-有毛刺/亚稳态风险。
-
-正确做法和 `phy_pclk` 同一个思路，只是主客对调：`phy_pclk` 是"多个
-候选时钟里选一个接到固定的输出"，`rx_clk` 是"一个固定的时钟源
-（`rx_clk[l]`）分给当前的 owner controller"。所以每条 BBM lane 建一棵
-**新的** `pipe_lane_sel_sync`，`branch_clk` 的 N 路全部填这条 lane
-自己的 `rx_clk[l]`（把 `dec_tgt.gN` 同步进 `rx_clk[l]` 域，产生
-`rxclk_en_gN_lL`），再用 `pipe_lane_clk_gate`（`clk_in` = `rx_clk[l]`）
-给每个候选 controller 各自的 `{c}_rx_clk[port]` 门控——这里不需要像
-`phy_pclk` 那样最后 OR 起来，因为每个候选的输出本来就是各自独立
-的线，不共享。direct group（没有切换）维持直接 `assign`，不用改。
+**`rx_clk`：控制器侧永远直连，仅 DPR 在需要时按 lane 门控。**
+每条物理 lane 的 `rx_clk[l]` 始终通过 `assign` 直连到每个曾经映射到它的控制器端口
+`{c}_rx_clk[port]`（无论当前 mode、控制器是否关断或 lane 是否关闭，该物理连接都不经过 mux
+或门控）。不开 DPR 时，`pipe_lane_sel_gen` 不需要产生 `rxclk_en_gN_lL`。
+只有开 DPR 时，才为每条 BBM lane 建一棵以 `rx_clk[l]` 为 `branch_clk` 的
+`pipe_lane_sel_sync`（把 `seltgt_gN_lL` 同步进 `rx_clk[l]` 域，产生
+`rxclk_en_gN_lL`），用于门控 `dpr_rx_clk[l]` 以及 `pipe_lane_data_p2m` 的选择输入。
 
 ### 3.6 `pipe_lane_data_mux` 与 `safe_state`/`tie_off`
 

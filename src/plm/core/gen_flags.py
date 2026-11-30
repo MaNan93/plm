@@ -63,7 +63,7 @@ class GenerationOptions:
 
     @property
     def sel_mode(self):
-        """SEL_SYNC's generated default: "sync" with DPR, otherwise "comb".
+        """Select strategy derived from DPR: "sync" with DPR, otherwise "comb".
 
         Not a choice. Without DPR, ownership only changes with ``mode``, and
         ``mode`` only changes while the affected lanes are held in reset, so

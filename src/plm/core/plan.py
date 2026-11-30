@@ -23,6 +23,7 @@ GENERATOR_FILES = (
     "generator/tb.py",
     "generator/sdc.py",
     "generator/clock_diagram.py",
+    "generator/rst_diagram.py",
     "generator/schematic.py",
     "tb_makefile.mk",
 )

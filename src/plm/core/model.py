@@ -573,7 +573,7 @@ class Config:
         clocks = ("rx_clk", "phy_pclk") if phy_input else ("phy_pclk_out", "phy_pclk_in")
         top = dict.fromkeys((
             "mode", "phy_rst_n", "phy_mac2phy", "phy_phy2mac", "ctrl_rst_n",
-            "sel_tgt", "dec_tgt", "u_sel_gen", "u_clk_mux", "u_rst_mux",
+            "sel_tgt", "dec_tgt", "u_sel_gen", "u_clk_router", "u_rst_mux",
             "u_data_m2p", "u_data_p2m", *clocks,
         ), "a reserved port or net")
         if not phy_input:

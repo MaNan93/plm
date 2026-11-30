@@ -3,6 +3,7 @@
 # pclk-mode = pclk_as_phy_output | pclk_as_phy_input
 # bus-type  = flat | bus
 # dpr       = true | false (selects are sync with dpr, comb without)
-arch = original_pipe
-pclk-mode = pclk_as_phy_output
+arch = serdes
+pclk-mode = pclk_as_phy_input
 bus-type = bus
+dpr = true

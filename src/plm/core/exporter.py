@@ -16,7 +16,7 @@ import shutil
 import tempfile
 import uuid
 
-from plm.core.generator import rtl, tb, sdc, clock_diagram
+from plm.core.generator import rtl, tb, sdc, clock_diagram, rst_diagram
 from plm.core.locking import workspace_lock
 from plm.core.naming import GenerationNames
 from plm.core.plan import GenerationPlan, MANIFEST_SCHEMA_VERSION
@@ -53,7 +53,11 @@ def _write_manifest(plan, directory, kind):
     directory = Path(directory)
     manifest = plan.manifest_base()
     manifest["output"] = kind
-    managed = ({"clock_tree.svg", *(f"clock_mode{mode}.svg" for mode in plan.modes)} if kind == "docs" else None)
+    managed = (
+        {"clock_tree.svg", "rst_mux.svg", *(f"clock_mode{mode}.svg" for mode in plan.modes)}
+        if kind == "docs"
+        else None
+    )
     manifest["files"] = {
         path.relative_to(directory).as_posix(): _file_hash(path)
         for path in _output_files(directory)
@@ -143,7 +147,7 @@ def _self_check_output_set(plan, workspace):
         },
         "tb": {"tb_pipe_lane_mapper.sv"},
         "sdc": {"pipe_lane_mapper.sdc", "README.txt"},
-        "docs": {"clock_tree.svg"},
+        "docs": {"clock_tree.svg", "rst_mux.svg"},
     }
     required["docs"].update(f"clock_mode{mode}.svg" for mode in plan.modes)
     required = {
@@ -517,11 +521,12 @@ def _export_all(plan, out_rtl, *, log=None):
             for png in legacy_docs.glob("*.png"):
                 if png.is_file() and not png.is_symlink() and not (docs / png.name).exists():
                     shutil.copy2(png, docs / png.name)
-        for filename, content in clock_diagram.generation_files(plan).items():
-            if (docs / filename).is_symlink():
-                (docs / filename).unlink()
-            _write_text(docs / filename, content)
-            log(f"  generated {workspace / 'docs' / filename}")
+        for generator in (clock_diagram, rst_diagram):
+            for filename, content in generator.generation_files(plan).items():
+                if (docs / filename).is_symlink():
+                    (docs / filename).unlink()
+                _write_text(docs / filename, content)
+                log(f"  generated {workspace / 'docs' / filename}")
         manifests = {kind: _write_manifest(plan, staged / kind, kind) for kind in OUTPUT_DIRS}
         _self_check_output_set(plan, staged)
         if not options.quiet:

@@ -5,7 +5,43 @@
 2026-10-17 清理了已被新实现替代的阶段资料和重复截图；历史条目中提到的旧路径
 可从对应 Git 提交查看，现用仓库文档统一由 `docs/README.md` 索引。
 
-## 3.0.9（2026-11-27，本地构建）
+## 3.0.9（2026-11-30）
+
+### 2026-11-30：生成 `rst_mux` 复位原理图、统一 `u_clk_router` 命名并精简 `pipe_lane_sel_sync`
+
+- 新增 `plm.core.generator.rst_diagram`，直接解析生成的 `pipe_lane_rst_mux` RTL，
+  在 `docs/rst_mux.svg` 绘制与时钟图同风格的 EDA 原理图：支持 `original_pipe`
+  （`phy_rst_n`）和 `serdes`（`phy_rst_n` 与 `phy_perst_n`）、直连通路、DPR 接管及
+  `N` 路 `pipe_lane_data_mux`（`safe=1'b0`），控制信号使用 mapper 内部连线 `dec_tgt.gN`。
+- 扩展 `schematic.py` 的 `MUX` 符号以支持 `N > 2` 多路复位选择，并支持直连多输出就近分组对齐
+  （如 `phy_rst_n[0..N]` 紧邻源线垂直接出）；保持原有 2 路时钟 MUX 与全部已有 `clock_mode*.svg`
+  输出字节不变。
+- `pipe_lane_mapper` 中时钟路由实例名由 `u_clk_mux` 改为 `u_clk_router`，`original_pipe`
+  非 DPR 反馈时钟树 `pipe_lane_clk_mux` 实例及中间信号前缀由 `pin_mux_g*` 改为 `clk_mux_g*`
+  （`u_clk_mux_g{gid}_d{depth}_n{index}`），同步更新 `clock_tree.svg` 图注、图元及保留标识符列表；
+  `pipe_lane_mapper.sdc` 仅引用顶层边界 pin，不受影响。
+- 精简 `pipe_lane_sel_sync.sv`：移除已不再使用的 `parameter bit SYNC` 与 `g_comb` 旁路分支，
+  `serdes`（`pclk_as_phy_input`）非 DPR 下的 `seltgt_gN_lL` 改为直接 `assign dec_tgt.gN`，
+  同步移除 `pipe_lane_mapper` / `pipe_lane_mapper_connection` / `pipe_lane_sel_gen` 上
+  多余的 `SEL_SYNC` 参数。已有使用顶层默认无参例化与非 DPR/DPR 行为不变。
+- `serdes`（`pclk_as_phy_input`）下控制器侧 `{c}_rx_clk[]` 改为直接 `assign` 连接至
+  `rx_clk[]`（无论是否启用 DPR、当前 mode 或控制器/lane 开关状态，均不再例化 `u_rxclk_mux_*`
+  或控制器侧 `u_rxclk_gate_*`），并按控制器及 lane 顺序分块输出。非 DPR 下
+  `pipe_lane_sel_gen` 不再生成 `rxclk_en_gN_lL` 或接收 `rx_clk`；DPR 下仍保留
+  `rxclk_en_gN_lL` 用于门控 `dpr_rx_clk[]` 与 `data_p2m`。同步更新 `clocking.py`、
+  `pipe_lane_mapper.sdc`、`docs/clock_tree.svg` / `clock_mode*.svg` 及 `maxpclk` 固定基线。
+- `exporter.py`、`plan.py`、`scripts/clean_outputs.py` 及 `scripts/check_wheel.py`
+  同步纳入 `docs/rst_mux.svg` 的 manifest 校验、缺失/篡改自动修复、事务回滚与清理；
+  `tests/fixtures/samples/*/expected.json` 同步更新对应哈希。
+- 整理 `examples/` 为四套 Starsky 组合（`starsky_original_nodpr`、`starsky_original_dpr`、
+  `starsky_serdes_nodpr`、`starsky_serdes_dpr`），同步对齐各自 `config/gen_flags.txt`、
+  顶层 `Makefile`、`examples/README.md`、`README.md`、`plm --help` 示例、文档与 `.gitignore`。
+- 验证：4 套 `starsky_*` 配置的 `list_configs()`、`plm validate` 与 Qt `output_state == up_to_date`
+  检查全部通过；`test_cli`、`test_packaging`、`test_qt_services`、`test_clean_outputs`、
+  `test_core` 共 72 项全部通过（退出码 0）；`test_dpr_phy_input`、`test_comb_clock_mux`、
+  `test_clock_artifacts`、`test_generation_regressions` 共 22 项中 19 项通过、3 项
+  `PLM_RUN_RTL_SIM=1` VCS 仿真默认跳过；`rst_mux.svg` 16 组几何/正交/无重叠检查与
+  `git diff --check` 通过。未重跑 VCS/DC 或全量 Qt UI 回归。
 
 ### 2026-11-27：生成物清理与示例维护
 

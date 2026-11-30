@@ -35,7 +35,7 @@ class CombClockMuxTests(unittest.TestCase):
     def test_two_way_comb_pclk_uses_one_mux_in_both_architectures(self):
         with tempfile.TemporaryDirectory() as temporary:
             cfg = test_dpr_phy_input.DprClockTests._simulation_config(Path(temporary))
-            for mode, prefix in (("pclk_as_phy_output", "pin_mux_g1"),
+            for mode, prefix in (("pclk_as_phy_output", "clk_mux_g1"),
                                  ("pclk_as_phy_input", "pclk_mux_g1_l1")):
                 with self.subTest(mode=mode):
                     source = rtl.gen_clk_mux(cfg, mode, False)
@@ -105,7 +105,7 @@ endmodule
                 shutil.copy2(COMMON_DIR / "pipe_lane_clk_mux.sv", root / "mux.sv")
                 ports = (
                     ".rx_clk(rx), .ctrla_pclk(pa), .ctrlb_pclk(pb), "
-                    ".seltgt_g1_l1(sel), .rxclk_en_g1_l1(sel), "
+                    ".seltgt_g1_l1(sel), "
                     ".phy_pclk(pout), .ctrla_rx_clk(ra), .ctrlb_rx_clk(rb)"
                     if phy_input else
                     ".phy_pclk_out(rx), .sel_tgt(owners), .ctrl_pclk(ra), .phy_pclk_in(pout)"
@@ -119,7 +119,7 @@ module clock_check;
   integer bits, turn, expected_out, expected_ra, expected_rb;
   assign owners.g1 = sel;
   REPLACE_UNUSED
-  pipe_lane_clk_router dut (.ctrl_rst_n(2'b00), REPLACE_PORTS);
+  pipe_lane_clk_router dut (REPLACE_PORTS);
   initial begin
     for (bits=0; bits<32; bits=bits+1) begin
       rx=bits & 3; pa=(bits >> 2) & 3; pb=bits >> 4;
@@ -135,8 +135,8 @@ module clock_check;
         expected_rb=0;
         if (PHY_INPUT) begin
           expected_out=(pa & 1) | (((sel & 1) ? (pa >> 1) : pb) << 1);
-          expected_ra=(rx & 1) | ((sel & 1) ? (rx & 2) : 0);
-          expected_rb=(sel & 2) ? (rx >> 1) : 0;
+          expected_ra=rx;
+          expected_rb=(rx >> 1);
         end else begin
           expected_out=(rx & 1) | (((sel & 1) ? (rx & 1) : (rx >> 1)) << 1);
           expected_ra=rx;

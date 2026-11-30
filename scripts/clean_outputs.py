@@ -8,7 +8,7 @@ import shutil
 from plm.core.locking import workspace_lock
 
 
-_CLOCK_DIAGRAM = re.compile(r"clock_(?:tree|mode[0-9]+)\.svg\Z")
+_GENERATED_DIAGRAM = re.compile(r"(?:clock_(?:tree|mode[0-9]+)|rst_mux)\.svg\Z")
 
 
 def clean_outputs(workspace):
@@ -25,7 +25,7 @@ def clean_outputs(workspace):
         docs = workspace / "docs"
         if docs.is_dir() and not docs.is_symlink():
             for path in docs.iterdir():
-                if _CLOCK_DIAGRAM.fullmatch(path.name) and (path.is_file() or path.is_symlink()):
+                if _GENERATED_DIAGRAM.fullmatch(path.name) and (path.is_file() or path.is_symlink()):
                     path.unlink()
             if not any(docs.iterdir()):
                 docs.rmdir()

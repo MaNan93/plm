@@ -206,26 +206,17 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
     uses the synchronized enable for DPR clock gates. Without DPR the
     RX select is combinational, like the data and PCLK selects.
 
-    Each group's owner selection goes through the pipe_lane_sel_sync module
-    (plm/core/common/pipe_lane_sel_sync.sv), whose SYNC parameter switches between two
-    implementations. Rather than baking a literal into each instance at
-    generation time, every data-path pipe_lane_sel_sync in this module
-    (the group/lane selects that gate sel_tgt / seltgt_gN_lL) is wired to
-    one module parameter, SEL_SYNC, so the choice is a single elaboration-
-    time knob on pipe_lane_sel_gen itself (and, via pipe_lane_mapper's own
-    SEL_SYNC parameter, on the whole design):
-      SEL_SYNC=1'b1 (sel_mode="sync", with --dpr) -- non-overlap + a
-                two-stage synchronizer, safe across clock domains.
-      SEL_SYNC=1'b0 (sel_mode="comb", without --dpr) -- en is directly
-                tgt, pure combinational passthrough. Safe because mode only
-                changes while the affected lanes are held in reset, so the
-                select is static whenever it matters; switching mode on
-                live lanes could briefly raise two branches at once, and
-                pipe_lane_data_mux would OR the two data paths together.
-    The generator picks SEL_SYNC from --dpr alone (see
-    GenerationOptions.sel_mode). pipe_lane_mapper and its connection wrapper
-    declare it as a localparam, so it cannot be overridden where the design
-    is instantiated; only this submodule still takes it as a parameter.
+    Each group's owner selection uses pipe_lane_sel_sync
+    (plm/core/common/pipe_lane_sel_sync.sv) when DPR is enabled (--dpr), and
+    pure combinational passthrough from dec_tgt when DPR is disabled:
+      with --dpr (sel_mode="sync") -- non-overlap + a two-stage synchronizer,
+                safe across clock domains for runtime v_lane_mask switches.
+      without --dpr (sel_mode="comb") -- direct assign from dec_tgt, no
+                synchronizer instantiated. Safe because mode only changes while
+                the affected lanes are held in reset, so the select is static
+                whenever it matters; switching mode on live lanes could briefly
+                raise two branches at once, and pipe_lane_data_mux would OR the
+                two data paths together.
     With DPR, RX clock selects and the derived DPR working-clock select
     always synchronize. Without DPR, RX ownership is a combinational
     decode too; no clock-switching synchronizer or clock gate is needed.
@@ -248,33 +239,20 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
     nm = len(cfg.modes)
     NC = cfg.num_ctrl
     LC = cfg.lane_count
-    sync_lit = "1'b1" if sel_mode == "sync" else "1'b0"
     phy_input_mode = pclk_mode == "pclk_as_phy_input"
 
     L = [
         "// PIPE lane mapper select-generation submodule.",
         "// Decodes mode into each group's raw target dec_tgt (combinational, for rst_mux),",
-        "// then uses pipe_lane_sel_sync for non-overlap + cross-clock-domain synchronization to",
-        "// produce the final effective sel_tgt (for clk_mux's feedback clock mux and the data muxes).",
-        "// pclk_tgt_cX is produced by the internal decoder and passed through to pipe_lane_clk_router",
-        "// for glitch-free switching of controller pclk candidates.",
-        f"// SEL_SYNC default: {sel_mode}"
-        + (
-            " (1'b1, safe across clock domains)"
-            if sel_mode == "sync"
-            else " (1'b0, combinational passthrough; mode may only change while the affected lanes are in reset)"
-        ),
+        "// and produces the final effective selection (synchronized with pipe_lane_sel_sync",
+        "// under DPR, or combinational passthrough from dec_tgt without DPR).",
         "import pipe_lane_signal_pkg::*;",
         "",
         "module pipe_lane_sel_gen #(",
     ]
-    L.append(f"    parameter int NC = {NC},")
-    if phy_input_mode or dpr:
-        L.append(f"    parameter int NL = {LC},")
-    L.append(
-        f"    parameter bit SEL_SYNC = {sync_lit}"
-        "   // pipe_lane_sel_sync's SYNC for every data-path select in this module"
-    )
+    L.append(f"    parameter int NC = {NC}" + ("," if dpr else ""))
+    if dpr:
+        L.append(f"    parameter int NL = {LC}")
     L += [
         ") (",
         f"    input logic [{mode_width(nm)-1}:0] mode,",
@@ -289,7 +267,7 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
     else:
         L.append("    input logic [NC-1:0] ctrl_pclk,")
     L.append("    input logic [NC-1:0] ctrl_rst_n,")
-    if phy_input_mode:
+    if phy_input_mode and dpr:
         L.append("    input logic [NL-1:0] rx_clk,   // PHY's per-lane recovered clock")
     if dpr:
         L.append("    input logic [NL-1:0] v_lane_mask,")
@@ -322,15 +300,16 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
                         f"   // dec_tgt.g{g.gid} synchronized into this lane's owning candidate's own ctrl lane's clock; used by data_m2p/data_p2m",
                     )
                 )
-        for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
-            eff_n = g.n + 1 if dpr else g.n
-            for lane_idx in g.lanes:
-                ports.append(
-                    (
-                        f"    output logic [{eff_n-1}:0] rxclk_en_g{g.gid}_l{lane_idx}",
-                        f"   // dec_tgt.g{g.gid} synchronized into rx_clk[{lane_idx}]'s own domain, for clk_mux's rx_clk gating",
+        if dpr:
+            for g in cfg.groups:
+                eff_n = g.n + 1
+                for lane_idx in g.lanes:
+                    ports.append(
+                        (
+                            f"    output logic [{eff_n-1}:0] rxclk_en_g{g.gid}_l{lane_idx}",
+                            f"   // seltgt_g{g.gid}_l{lane_idx} synchronized into rx_clk[{lane_idx}]'s own domain, for dpr_rx_clk gating and data_p2m",
+                        )
                     )
-                )
     for i, (code, comment) in enumerate(ports):
         tail = "," if i != len(ports) - 1 else ""
         L.append(code + tail + comment)
@@ -369,36 +348,45 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
         L.append("")
 
     if phy_input_mode:
-        L.append("    //------------------------------------------------------------")
-        L.append("    // Data-path select: one pipe_lane_sel_sync per BBM LANE (not per group),")
-        L.append("    // synchronizing dec_tgt.gN into the clock of the ctrl lane that lane")
-        L.append("    // routes to -- {c}_pclk is per ctrl lane, so a group-shared sel_tgt")
-        L.append("    // synchronized against only one candidate's ctrl lane would be the wrong")
-        L.append("    // domain for whichever other one that lane actually routes to.")
-        L.append("    //------------------------------------------------------------")
-        for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
-            names = ", ".join(cfg.controllers[c].name for c in g.cands) + (", DPR" if dpr else "")
-            L.append(f"    // G{g.gid} lane{g.lanes[0]}~{g.lanes[-1]}: {names}, per-lane select")
-            n = g.n + 1 if dpr else g.n
-            for lane_idx in g.lanes:
-                ctrl_lane_of_cand = {}
-                for c in g.cands:
-                    m = next(mm for mm in cfg.modes if g.owners[mm] == c)
-                    ctrl_lane_of_cand[c] = cfg.mapping[m][lane_idx][1]
-                branch_clk_terms = ", ".join(
-                    f"{cfg.controllers[c].lname}_pclk[{ctrl_lane_of_cand[c]}]" for c in reversed(g.cands)
-                )
-                branch_rst_terms = ", ".join(f"ctrl_rst_n[{c}]" for c in reversed(g.cands))
-                if dpr:
+        if not dpr:
+            L.append("    //------------------------------------------------------------")
+            L.append("    // SerDes without DPR: mode only changes while affected lanes are in reset;")
+            L.append("    // pass dec_tgt straight through without instantiating pipe_lane_sel_sync.")
+            L.append("    //------------------------------------------------------------")
+            for g in [g for g in cfg.groups if not g.is_direct]:
+                for lane_idx in g.lanes:
+                    L.append(f"    assign seltgt_g{g.gid}_l{lane_idx} = dec_tgt.g{g.gid};")
+            L.append("")
+        else:
+            L.append("    //------------------------------------------------------------")
+            L.append("    // Data-path select: one pipe_lane_sel_sync per BBM LANE (not per group),")
+            L.append("    // synchronizing dec_tgt.gN into the clock of the ctrl lane that lane")
+            L.append("    // routes to -- {c}_pclk is per ctrl lane, so a group-shared sel_tgt")
+            L.append("    // synchronized against only one candidate's ctrl lane would be the wrong")
+            L.append("    // domain for whichever other one that lane actually routes to.")
+            L.append("    //------------------------------------------------------------")
+            for g in cfg.groups:
+                names = ", ".join(cfg.controllers[c].name for c in g.cands) + ", DPR"
+                L.append(f"    // G{g.gid} lane{g.lanes[0]}~{g.lanes[-1]}: {names}, per-lane select")
+                n = g.n + 1
+                for lane_idx in g.lanes:
+                    ctrl_lane_of_cand = {}
+                    for c in g.cands:
+                        m = next(mm for mm in cfg.modes if g.owners[mm] == c)
+                        ctrl_lane_of_cand[c] = cfg.mapping[m][lane_idx][1]
+                    branch_clk_terms = ", ".join(
+                        f"{cfg.controllers[c].lname}_pclk[{ctrl_lane_of_cand[c]}]" for c in reversed(g.cands)
+                    )
+                    branch_rst_terms = ", ".join(f"ctrl_rst_n[{c}]" for c in reversed(g.cands))
                     branch_clk_terms = "dpr_pclk, " + branch_clk_terms
                     branch_rst_terms = "dpr_rst_n, " + branch_rst_terms
-                L.append(f"    pipe_lane_sel_sync #(.N({n}), .SYNC(SEL_SYNC)) u_seltgt_sel_sync_g{g.gid}_l{lane_idx} (")
-                L.append(f"        .branch_clk   ({{{branch_clk_terms}}}),")
-                L.append(f"        .branch_rst_n ({{{branch_rst_terms}}}),")
-                L.append(f"        .tgt          (dec_tgt.g{g.gid}),")
-                L.append(f"        .en           (seltgt_g{g.gid}_l{lane_idx})")
-                L.append("    );")
-                L.append("")
+                    L.append(f"    pipe_lane_sel_sync #(.N({n})) u_seltgt_sel_sync_g{g.gid}_l{lane_idx} (")
+                    L.append(f"        .branch_clk   ({{{branch_clk_terms}}}),")
+                    L.append(f"        .branch_rst_n ({{{branch_rst_terms}}}),")
+                    L.append(f"        .tgt          (dec_tgt.g{g.gid}),")
+                    L.append(f"        .en           (seltgt_g{g.gid}_l{lane_idx})")
+                    L.append("    );")
+                    L.append("")
     elif not dpr:
         L.append("    // Original PIPE without DPR: legal mode is configured before power-up")
         L.append("    // and remains static; no select synchronizer or handoff state.")
@@ -409,25 +397,17 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
         L.append("")
     else:
         L.append("    //------------------------------------------------------------")
-        if dpr:
-            L.append("    // One pipe_lane_sel_sync per group (SYNC=SEL_SYNC), DPR included.")
-        else:
-            L.append("    // One pipe_lane_sel_sync per non-direct group (SYNC=SEL_SYNC).")
+        L.append("    // One pipe_lane_sel_sync per group, DPR included.")
         L.append("    //------------------------------------------------------------")
-        if not dpr and all(g.is_direct for g in cfg.groups):
-            # lane_sel_t is only its dummy field here; nothing below drives it.
-            L.append("    assign sel_tgt = '0;   // all groups are direct, nothing to select")
-            L.append("")
-        for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
-            names = ", ".join(cfg.controllers[c].name for c in g.cands) + (", DPR" if dpr else "")
+        for g in cfg.groups:
+            names = ", ".join(cfg.controllers[c].name for c in g.cands) + ", DPR"
             L.append(f"    // G{g.gid} lane{g.lanes[0]}~{g.lanes[-1]}: {names}")
-            n = g.n + 1 if dpr else g.n
-            L.append(f"    pipe_lane_sel_sync #(.N({n}), .SYNC(SEL_SYNC)) u_sel_sync_g{g.gid} (")
+            n = g.n + 1
+            L.append(f"    pipe_lane_sel_sync #(.N({n})) u_sel_sync_g{g.gid} (")
             branch_clk_terms = ", ".join(f"ctrl_pclk[{c}]" for c in reversed(g.cands))
             branch_rst_terms = ", ".join(f"ctrl_rst_n[{c}]" for c in reversed(g.cands))
-            if dpr:
-                branch_clk_terms = "dpr_pclk, " + branch_clk_terms
-                branch_rst_terms = "dpr_rst_n, " + branch_rst_terms
+            branch_clk_terms = "dpr_pclk, " + branch_clk_terms
+            branch_rst_terms = "dpr_rst_n, " + branch_rst_terms
             L.append(f"        .branch_clk   ({{{branch_clk_terms}}}),")
             L.append(f"        .branch_rst_n ({{{branch_rst_terms}}}),")
             L.append(f"        .tgt          (dec_tgt.g{g.gid}),")
@@ -435,35 +415,26 @@ def gen_sel_gen(cfg, sel_mode="sync", pclk_mode="pclk_as_phy_output", dpr=False)
             L.append("    );")
             L.append("")
 
-    if phy_input_mode:
+    if phy_input_mode and dpr:
         L.append("    //------------------------------------------------------------")
-        if dpr:
-            L.append("    // rx_clk routing (PHY->controller, not feedback): one pipe_lane_sel_sync per BBM lane, synchronizing")
-            L.append("    // dec_tgt.gN into that lane's own rx_clk[lane_idx] domain (rx_clk has no fixed phase")
-            L.append("    // relation to {c}_pclk, unlike the rest of the PIPE-level signals).")
-            L.append("    // clk_mux does the final pipe_lane_clk_gate + assign with this enable.")
-        else:
-            L.append("    // RX ownership is combinational; change mode only while affected owners are in reset.")
+        L.append("    // DPR rx_clk / p2m synchronization: one pipe_lane_sel_sync per BBM lane,")
+        L.append("    // synchronizing seltgt_gN_lL into that lane's own rx_clk[lane_idx] domain")
+        L.append("    // (for dpr_rx_clk gating and data_p2m; controller rx_clk[] is always direct).")
         L.append("    //------------------------------------------------------------")
-        for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
+        for g in cfg.groups:
+            n = g.n + 1
             for lane_idx in g.lanes:
-                n = g.n + 1 if dpr else g.n
-                if not dpr:
-                    L.append(f"    assign rxclk_en_g{g.gid}_l{lane_idx} = dec_tgt.g{g.gid};")
-                    continue
-                L.append(f"    pipe_lane_sel_sync #(.N({n}), .SYNC(1'b1)) u_rxclk_sel_sync_g{g.gid}_l{lane_idx} (")
+                L.append(f"    pipe_lane_sel_sync #(.N({n})) u_rxclk_sel_sync_g{g.gid}_l{lane_idx} (")
                 L.append(f"        .branch_clk   ({{{n}{{rx_clk[{lane_idx}]}}}}),")
                 L.append(
-                    "        .branch_rst_n ({"
-                    + ("dpr_rst_n, " if dpr else "")
+                    "        .branch_rst_n ({dpr_rst_n, "
                     + ", ".join(f"ctrl_rst_n[{c}]" for c in reversed(g.cands))
                     + "}),"
                 )
                 # RX follows the effective PCLK-domain ownership, then
                 # synchronizes it into the recovered-clock domain. RX data
                 # uses this same enable; no PCLK-domain select gates RX data.
-                tgt_expr = f"seltgt_g{g.gid}_l{lane_idx}" if dpr else f"dec_tgt.g{g.gid}"
-                L.append(f"        .tgt          ({tgt_expr}),")
+                L.append(f"        .tgt          (seltgt_g{g.gid}_l{lane_idx}),")
                 L.append(f"        .en           (rxclk_en_g{g.gid}_l{lane_idx})")
                 L.append("    );")
                 L.append("")
@@ -562,7 +533,7 @@ def gen_glitch_free_clk_select(L, prefix, cand_clks, rst_n_expr, tgt_expr, defau
     L.append(f"    always_ff @(posedge {cand_clks[default_bit]} or negedge {rst_n_expr})")
     L.append(f"        if (!{rst_n_expr}) {prefix}_tgt_hold <= {n}'b{1 << default_bit:0{n}b};")
     L.append(f"        else if (|{tgt_expr}) {prefix}_tgt_hold <= {tgt_expr};")
-    L.append(f"    pipe_lane_sel_sync #(.N({n}), .SYNC(1'b1)) u_{prefix}_sel (")
+    L.append(f"    pipe_lane_sel_sync #(.N({n})) u_{prefix}_sel (")
     L.append("        .branch_clk   ({" + ", ".join(reversed(cand_clks)) + "}),")
     L.append(f"        .branch_rst_n ({{{n}{{{rst_n_expr}}}}}),")
     L.append(f"        .tgt          ({prefix}_tgt_hold),")
@@ -677,7 +648,7 @@ def gen_clk_mux_phy_output(cfg, dpr=False):
             L.append(f"    // G{g.gid}: balanced clock select; legal mode is static before power-up.")
             L.append(f"    logic pclk_in_g{g.gid};")
             gen_balanced_comb_clk_select(
-                L, f"pin_mux_g{g.gid}", [f"ctrl_pclk[{c}]" for c in g.cands],
+                L, f"clk_mux_g{g.gid}", [f"ctrl_pclk[{c}]" for c in g.cands],
                 f"sel_tgt.g{g.gid}", f"pclk_in_g{g.gid}",
             )
             for lane_idx in g.lanes:
@@ -760,8 +731,8 @@ def gen_clk_mux_phy_input(cfg, dpr=False):
 
     L = [
         "// PIPE lane mapper clock-mux submodule (PCLK as PHY input scheme).",
-        ("// Contains: glitch-free phy_pclk switch, glitch-free rx_clk switch." if dpr else
-         "// Contains: combinational phy_pclk and rx_clk selects; change mode only in reset."),
+        ("// Contains: glitch-free phy_pclk switch, direct rx_clk to controllers, gated dpr_rx_clk." if dpr else
+         "// Contains: combinational phy_pclk select and direct rx_clk to controllers."),
         "// No ctrl_pclk here -- see pipe_lane_sel_gen, which uses {c}_pclk[] directly.",
         "// The reset mux is in pipe_lane_rst_mux, the data muxes are in",
         "// pipe_lane_data_m2p / pipe_lane_data_p2m.",
@@ -771,9 +742,10 @@ def gen_clk_mux_phy_input(cfg, dpr=False):
         f"    parameter int NL = {LC},",
         f"    parameter int NC = {NC}",
         ") (",
-        "    input logic [NC-1:0] ctrl_rst_n,",
+        ("    input logic [NC-1:0] ctrl_rst_n," if dpr else None),
         "    input logic [NL-1:0] rx_clk,     // PHY's per-lane recovered clock",
     ]
+    L = [line for line in L if line is not None]
     for cid in sorted(cfg.controllers):
         c = cfg.controllers[cid]
         L.append(
@@ -788,10 +760,11 @@ def gen_clk_mux_phy_input(cfg, dpr=False):
                 + (f"   // dec_tgt.g{g.gid} already synchronized into this lane's owning candidate's own ctrl lane's clock, from sel_gen -- also gates phy_pclk" if dpr else
                  "   // combinational ownership from sel_gen; also selects phy_pclk")
             )
-    for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
-        n = g.n + 1 if dpr else g.n
-        for lane_idx in g.lanes:
-            L.append(f"    input logic [{n-1}:0] rxclk_en_g{g.gid}_l{lane_idx},")
+    if dpr:
+        for g in cfg.groups:
+            n = g.n + 1
+            for lane_idx in g.lanes:
+                L.append(f"    input logic [{n-1}:0] rxclk_en_g{g.gid}_l{lane_idx},")
     if dpr:
         L.append("    input logic dpr_pclk,   // external, running throughout takeover/release")
         L.append("    output logic [NL-1:0] dpr_rx_clk,")
@@ -837,74 +810,51 @@ def gen_clk_mux_phy_input(cfg, dpr=False):
             )
             L.append("")
 
-    # rx_clk: glitch-free, per physical lane. rx_clk[lane_idx] is its own recovered
-    # clock domain (no fixed phase relation to ctrl_pclk or to any
-    # other lane), so switching which candidate currently receives it needs
-    # dec_tgt synchronized into rx_clk[lane_idx]'s own domain -- that synchronizer
-    # (rxclk_en_g{gid}_l{lane_idx}) lives in pipe_lane_sel_gen, passed in here as
-    # an input; this module only does the final clk_gate + assign.
+    # rx_clk: direct wire to every mapped controller lane regardless of mode
+    # or DPR; only dpr_rx_clk is gated by rxclk_en_g{gid}_l{lane_idx}[g.n].
     L.append("    //------------------------------------------------------------")
+    L.append("    // rx_clk: direct per-lane connection to every candidate controller lane")
+    L.append("    // (stays connected regardless of mode or lane power/gate state).")
     if dpr:
-        L.append("    // rx_clk: glitch-free per-lane select, using rxclk_en_g{gid}_l{lane_idx} from")
-        L.append("    // sel_gen (already synchronized into rx_clk[lane_idx]'s own domain).")
-    else:
-        L.append("    // rx_clk: combinational per-lane select using mode ownership from sel_gen.")
+        L.append("    // dpr_rx_clk is gated by rxclk_en_g{gid}_l{lane_idx} in rx_clk's domain.")
     L.append("    //------------------------------------------------------------")
-    assigned_ctrl_lanes = set()
+    assigned_ctrl_lanes = {}
     for g in cfg.groups:
-        if g.is_direct and not dpr:
-            c = g.cands[0]
-            cname = cfg.controllers[c].lname
-            m0 = cfg.modes[0]
-            for lane_idx in g.lanes:
-                cl = cfg.mapping[m0][lane_idx][1]
-                L.append(
-                    f"    assign {cname}_rx_clk[{cl}] = rx_clk[{lane_idx}];"
-                    f"  // G{g.gid} direct to {cfg.controllers[c].name}"
-                )
-                assigned_ctrl_lanes.add((c, cl))
-            L.append("")
-        else:
-            names = ", ".join(cfg.controllers[c].name for c in g.cands)
-            kind = "glitch-free" if dpr else "combinational"
-            L.append(f"    // G{g.gid} lane{g.lanes[0]}~{g.lanes[-1]}: {names}, per-lane {kind} select")
-            for lane_idx in g.lanes:
-                ctrl_lane_of_cand = {}
-                for c in g.cands:
-                    m = next(mm for mm in cfg.modes if g.owners[mm] == c)
-                    ctrl_lane_of_cand[c] = cfg.mapping[m][lane_idx][1]
-                for i, c in enumerate(g.cands):
-                    cname = cfg.controllers[c].lname
-                    cl = ctrl_lane_of_cand[c]
-                    if dpr:
-                        L.append(
-                            f"    pipe_lane_clk_gate u_rxclk_gate_g{g.gid}_l{lane_idx}_b{i} ("
-                            f".clk_in(rx_clk[{lane_idx}]), .en(rxclk_en_g{g.gid}_l{lane_idx}[{i}]), "
-                            f".clk_out({cname}_rx_clk[{cl}]));"
-                        )
-                    else:
-                        L.append(
-                            f"    pipe_lane_clk_mux u_rxclk_mux_g{g.gid}_l{lane_idx}_b{i} ("
-                            f".clk0(1'b0), .clk1(rx_clk[{lane_idx}]), "
-                            f".s(rxclk_en_g{g.gid}_l{lane_idx}[{i}]), "
-                            f".clk_out({cname}_rx_clk[{cl}]));"
-                        )
-                    assigned_ctrl_lanes.add((c, cl))
-                if dpr:
-                    L.append(
-                        f"    pipe_lane_clk_gate u_rxclk_gate_g{g.gid}_l{lane_idx}_dpr ("
-                        f".clk_in(rx_clk[{lane_idx}]), .en(rxclk_en_g{g.gid}_l{lane_idx}[{g.n}]), "
-                        f".clk_out(dpr_rx_clk[{lane_idx}]));"
+        for lane_idx in g.lanes:
+            for c in g.cands:
+                m = next(mm for mm in cfg.modes if g.owners[mm] == c)
+                cl = cfg.mapping[m][lane_idx][1]
+                prev = assigned_ctrl_lanes.get((c, cl))
+                if prev is not None and prev[0] != lane_idx:
+                    raise ValueError(
+                        f"{cfg.controllers[c].name}_rx_clk[{cl}] has multiple PHY rx_clk sources: "
+                        f"rx_clk[{prev[0]}] and rx_clk[{lane_idx}]"
                     )
-                L.append("")
+                if prev is None:
+                    assigned_ctrl_lanes[(c, cl)] = (lane_idx, g.gid)
 
-    # Ctrl lanes that never get a PHY lane in any mode -- tie their rx_clk low.
     for cid in sorted(cfg.controllers):
         c = cfg.controllers[cid]
         for cl in range(c.max_width):
-            if (cid, cl) not in assigned_ctrl_lanes:
+            if (cid, cl) in assigned_ctrl_lanes:
+                lane_idx, gid = assigned_ctrl_lanes[(cid, cl)]
+                L.append(
+                    f"    assign {c.lname}_rx_clk[{cl}] = rx_clk[{lane_idx}];"
+                    f"  // G{gid} to {c.name}"
+                )
+            else:
                 L.append(f"    assign {c.lname}_rx_clk[{cl}] = 1'b0;  // never driven in any mode")
-    L.append("")
+        L.append("")
+
+    if dpr:
+        for g in cfg.groups:
+            for lane_idx in g.lanes:
+                L.append(
+                    f"    pipe_lane_clk_gate u_rxclk_gate_g{g.gid}_l{lane_idx}_dpr ("
+                    f".clk_in(rx_clk[{lane_idx}]), .en(rxclk_en_g{g.gid}_l{lane_idx}[{g.n}]), "
+                    f".clk_out(dpr_rx_clk[{lane_idx}]));"
+                )
+        L.append("")
     L.append("endmodule")
     return "\n".join(L) + "\n"
 
@@ -1283,7 +1233,6 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
     nm = len(cfg.modes)
     LC, NC = cfg.lane_count, cfg.num_ctrl
     phy_input_mode = pclk_mode == "pclk_as_phy_input"
-    sync_lit = "1'b1" if sel_mode == "sync" else "1'b0"
 
     L = ["// PIPE lane mapper top level."]
     L.append("//")
@@ -1321,11 +1270,7 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
     # so an instantiation must not be able to override any of them.
     L.append("module pipe_lane_mapper #(")
     L.append(f"    localparam int NL = {LC},")
-    L.append(f"    localparam int NC = {NC},")
-    L.append(
-        f"    localparam bit SEL_SYNC = {sync_lit}"
-        "   // pipe_lane_sel_gen's data-path pipe_lane_sel_sync SYNC, see there"
-    )
+    L.append(f"    localparam int NC = {NC}")
     L.append(") (")
     if phy_input_mode:
         L.append(f"    input logic [{mode_width(nm)-1}:0] mode,")
@@ -1392,7 +1337,7 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
         )
     if not phy_input_mode:
         L.append(
-            "    logic [NC-1:0] ctrl_pclk;   // driven by u_clk_mux below, flattened out to each controller's own named port"
+            "    logic [NC-1:0] ctrl_pclk;   // driven by u_clk_router below, flattened out to each controller's own named port"
         )
     if not phy_input_mode:
         L.append(
@@ -1413,14 +1358,15 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
                     f"    logic [{eff_n-1}:0] seltgt_g{g.gid}_l{lane_idx};"
                     f"   // dec_tgt.g{g.gid} synchronized into the clock of the ctrl lane this lane routes to"
                 )
-        for g in (cfg.groups if dpr else [g for g in cfg.groups if not g.is_direct]):
-            n = g.n + 1 if dpr else g.n
-            for lane_idx in g.lanes:
-                rxclk_lanes.append((g.gid, lane_idx, n))
-                L.append(
-                    f"    logic [{n-1}:0] rxclk_en_g{g.gid}_l{lane_idx};"
-                    f"   // dec_tgt.g{g.gid} synchronized into rx_clk[{lane_idx}]'s domain"
-                )
+        if dpr:
+            for g in cfg.groups:
+                n = g.n + 1
+                for lane_idx in g.lanes:
+                    rxclk_lanes.append((g.gid, lane_idx, n))
+                    L.append(
+                        f"    logic [{n-1}:0] rxclk_en_g{g.gid}_l{lane_idx};"
+                        f"   // seltgt_g{g.gid}_l{lane_idx} synchronized into rx_clk[{lane_idx}]'s domain"
+                    )
     L.append("")
 
     # ---- select-generation submodule
@@ -1430,10 +1376,9 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
     )
     L.append("    //------------------------------------------------------------")
     L.append("    pipe_lane_sel_gen #(")
-    L.append("        .NC (NC),")
-    if phy_input_mode or dpr:
-        L.append("        .NL (NL),")
-    L.append("        .SEL_SYNC (SEL_SYNC)")
+    L.append("        .NC (NC)" + ("," if dpr else ""))
+    if dpr:
+        L.append("        .NL (NL)")
     L.append("    ) u_sel_gen (")
     L.append("        .mode       (mode),")
     if phy_input_mode:
@@ -1443,9 +1388,9 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
     else:
         L.append("        .ctrl_pclk  (ctrl_pclk),")
     L.append("        .ctrl_rst_n (ctrl_rst_n),")
-    if phy_input_mode:
+    if phy_input_mode and dpr:
         L.append("        .rx_clk     (rx_clk),")
-    else:
+    elif not phy_input_mode:
         L.append("        .sel_tgt    (sel_tgt),")
     if dpr:
         L.append("        .v_lane_mask (v_lane_mask),")
@@ -1473,9 +1418,10 @@ def gen_top(cfg, pclk_mode="pclk_as_phy_output", sel_mode="sync", dpr=False):
     L.append("    pipe_lane_clk_router #(")
     L.append("        .NL (NL),")
     L.append("        .NC   (NC)")
-    L.append("    ) u_clk_mux (")
+    L.append("    ) u_clk_router (")
     if phy_input_mode:
-        L.append("        .ctrl_rst_n   (ctrl_rst_n),")
+        if dpr:
+            L.append("        .ctrl_rst_n   (ctrl_rst_n),")
         L.append("        .rx_clk       (rx_clk),")
         for cid in sorted(cfg.controllers):
             c = cfg.controllers[cid]
@@ -1655,9 +1601,7 @@ def gen_connection(cfg, pclk_mode="pclk_as_phy_output", dpr=False, sel_mode="syn
     # localparam for the same reason as pipe_lane_mapper's own: fixed by the
     # generating config, never an instantiation-time choice.
     L.append(f"    localparam int NL = {LC},")
-    L.append(f"    localparam int NC = {NC},")
-    sync_lit = "1'b1" if sel_mode == "sync" else "1'b0"
-    L.append(f"    localparam bit SEL_SYNC = {sync_lit}")
+    L.append(f"    localparam int NC = {NC}")
     L.append(") (")
     if phy_input_mode:
         L.append(f"    input logic [{mode_width(nm)-1}:0] mode,")

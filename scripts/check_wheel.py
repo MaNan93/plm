@@ -165,6 +165,7 @@ with tempfile.TemporaryDirectory(prefix='plm CLI wheel ') as temporary:
             from xml.etree.ElementTree import parse
             parse(root/'docs/clock_tree.svg')
             parse(root/'docs/clock_mode0.svg')
+            parse(root/'docs/rst_mux.svg')
             top = (root/'rtl/src/pipe_lane_mapper.sv').read_text(encoding='utf-8')
             wrapper = (root/'rtl/src/pipe_lane_mapper_connection.sv').read_text(encoding='utf-8')
             assert ('phy_perst_n' in top) == (arch == 'serdes')
@@ -261,10 +262,11 @@ with tempfile.TemporaryDirectory(prefix='plm wheel smoke ') as temporary:
             assert (config/'sdc/pipe_lane_mapper.sdc').is_file()
             assert (config/'sdc/pipe_lane_mapper.sdc').resolve() in controller.workspaces.output_files(controller.current_project)
             from plm.frontend.qt.widgets.svg_preview import SvgPreview
-            preview = SvgPreview()
-            assert preview.load_svg((config/'docs/clock_tree.svg').read_text(encoding='utf-8'))
-            assert preview.renderer.isValid()
-            preview.deleteLater()
+            for svg_name in ('clock_tree.svg', 'rst_mux.svg'):
+                preview = SvgPreview()
+                assert preview.load_svg((config/'docs'/svg_name).read_text(encoding='utf-8'))
+                assert preview.renderer.isValid()
+                preview.deleteLater()
     print('Qt smoke: 4 generation combinations passed.', flush=True)
     page.generation_editor.bus_type.setCurrentText('flat')
     controller.generate_current()

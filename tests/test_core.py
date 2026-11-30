@@ -619,17 +619,15 @@ class GenerationPlanTests(unittest.TestCase):
                     )
                     self.assertEqual(options.sel_mode, "sync" if dpr else "comb")
                     generate(sample_config("bifurcate"), root / "rtl", options)
-                    default = "1'b1" if dpr else "1'b0"
-                    # Fixed at the two instantiable levels, passed down below them.
-                    for module, kind in (
-                        ("pipe_lane_mapper", "localparam"),
-                        ("pipe_lane_mapper_connection", "localparam"),
-                        ("pipe_lane_sel_gen", "parameter"),
-                    ):
-                        text = (root / "rtl/src" / f"{module}.sv").read_text(encoding="utf-8")
-                        self.assertIn(f"{kind} bit SEL_SYNC = {default}", text)
+                    sel_gen = (root / "rtl/src/pipe_lane_sel_gen.sv").read_text(encoding="utf-8")
+                    self.assertNotIn("SEL_SYNC", sel_gen)
+                    self.assertNotIn(".SYNC(", sel_gen)
+                    self.assertEqual("pipe_lane_sel_sync #" in sel_gen, dpr)
+                    if not dpr and pclk_mode == "pclk_as_phy_input":
+                        self.assertIn("assign seltgt_g1_l4 = dec_tgt.g1;", sel_gen)
                     for module in ("pipe_lane_mapper", "pipe_lane_mapper_connection"):
                         text = (root / "rtl/src" / f"{module}.sv").read_text(encoding="utf-8")
+                        self.assertNotIn("SEL_SYNC", text)
                         header = text[text.index(f"module {module} #("):]
                         header = header[:header.index(") (")]
                         self.assertNotRegex(header, r"\bparameter\b")

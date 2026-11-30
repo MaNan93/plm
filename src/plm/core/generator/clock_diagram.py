@@ -102,7 +102,7 @@ def render_circuit(plan):
                 [f"实际 RTL 时钟单元：MUX {counts['MUX']} / GATE {counts['GATE']} / OR {counts['OR']}；实线为时钟路径。",
                  '主路径青绿色，控制路径紫色；选择位 OR 表达式展开为逻辑门。连接圆点仅代表真实分支。',
                  control_note,
-                 '端口采用 mapper 外部名称；内部单元位于 u_clk_mux。同步器与保持寄存器位于控制路径的上游。'])
+                 '端口采用 mapper 外部名称；内部单元位于 u_clk_router。同步器与保持寄存器位于控制路径的上游。'])
 
 
 def render_mode(plan, mode):

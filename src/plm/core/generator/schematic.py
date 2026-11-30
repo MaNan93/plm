@@ -50,6 +50,10 @@ def on_segment(point, a, b):
             (a[1] == b[1] == point[1] and min(a[0], b[0]) <= point[0] <= max(a[0], b[0])))
 
 
+def _mux_half_height(count):
+    return 44 if count <= 2 else (count - 1) * 12 + 20
+
+
 class Drawing:
     def __init__(self, title):
         self.title = title
@@ -91,7 +95,8 @@ class Drawing:
     def cell(self, key, node, x, y, input_ports, control=False):
         kind = node['kind']
         count = len(input_ports)
-        height = max(64, (count-1)*22+26) if kind in ('OR', 'CHOICE') else 88 if kind == 'MUX' else 64
+        height = (max(64, (count-1)*22+26) if kind in ('OR', 'CHOICE')
+                  else _mux_half_height(count)*2 if kind == 'MUX' else 64)
         width = 70 if kind == 'OR' else 62
         title = node.get('caption', key)
         self.label(title, x+width if key.startswith('control:') else x+width/2,
@@ -102,11 +107,20 @@ class Drawing:
         attributes = dict(fill=LOGIC_FILL if kind in ('OR', 'GATE') else '#FFFFFF',
                           stroke=INK, stroke_width=2, data_node=key, data_kind=kind)
         if kind == 'MUX':
-            self.shape('polygon', dict(attributes, points=f'{x},{y-44} {x+62},{y-26} {x+62},{y+26} {x},{y+44}'))
-            ports = {'1': (x,y-21), '0': (x,y+21)}
-            # Pin numbers live inside the symbol, away from the wire endpoint.
-            self.shapes += [f'<text x="{x+10}" y="{y-16}" font-size="15">1</text>',
-                            f'<text x="{x+10}" y="{y+26}" font-size="15">0</text>']
+            half = height / 2
+            half_i = round(half)
+            self.shape('polygon', dict(attributes, points=f'{x},{y-half_i} {x+62},{y-half_i+18} {x+62},{y+half_i-18} {x},{y+half_i}'))
+            if count == 2 and set(input_ports) == {'0', '1'}:
+                ports = {'1': (x,y-21), '0': (x,y+21)}
+                # Pin numbers live inside the symbol, away from the wire endpoint.
+                self.shapes += [f'<text x="{x+10}" y="{y-16}" font-size="15">1</text>',
+                                f'<text x="{x+10}" y="{y+26}" font-size="15">0</text>']
+            else:
+                ports = {}
+                for i, port in enumerate(input_ports):
+                    py = round(y + (i - (count - 1) / 2) * 24)
+                    ports[port] = (x, py)
+                    self.shapes.append(f'<text x="{x+10}" y="{py+5}" font-size="14">{escape(port)}</text>')
         elif kind == 'OR':
             half = height/2
             wire_color = CONTROL if key.startswith('control:') else SIGNAL
@@ -124,7 +138,7 @@ class Drawing:
                                + ('ICG' if kind == 'GATE' else 'SEL') + '</text>')
             ports = {port: (x,y+(i-(count-1)/2)*22) for i, port in enumerate(input_ports)}
         if control:
-            select = (x+31, y+(35 if kind == 'MUX' else height/2))
+            select = (x+31, y+(round(height/2)-9 if kind == 'MUX' else height/2))
             self.label('s' if kind == 'MUX' else 'en', select[0]+9, select[1]+15,
                        size=14, role='pin')
             ports['select'] = select
@@ -288,7 +302,7 @@ def junctions(wires):
     return result
 
 
-def render(nodes, edges, title, notes=()):
+def render(nodes, edges, title, notes=(), group_direct=False):
     """Draw a clock/data DAG plus its scalar select/enable networks."""
     drawing = Drawing(title)
     incoming, outgoing = defaultdict(list), defaultdict(list)
@@ -340,19 +354,33 @@ def render(nodes, edges, title, notes=()):
     depth = max((distance(key) for key in cells),default=0)
     positions = {}
     column_bottom = {}
-    rails = {key:78+i*30 for i,key in enumerate(sources)}
-    cursor = max(rails.values(),default=65)+48
     output_groups = [(key,node['lines'],incoming[key][0][0]) for key,node in display.items()
                      if node['kind'] == 'OUTPUT' and incoming[key]]
-    primary, primary_groups, body_direct = {}, {}, []
+    primary, primary_groups, primary_lines, body_direct = {}, {}, {}, []
     for key,labels,parent in output_groups:
         if parent in sources and parent not in primary:
             primary[parent] = labels[0]
             primary_groups[parent] = key
+            primary_lines[parent] = labels
         if parent in sources:
             remaining = labels[1:] if primary_groups[parent] == key else labels
-            if remaining:
+            if remaining and not (group_direct and primary_groups[parent] == key):
                 body_direct.append((key,remaining,parent))
+    if group_direct:
+        rails = {}
+        rail_y = 78
+        primary_bottom = 0
+        for key in sources:
+            if key in primary and primary_bottom:
+                rail_y = max(rail_y, primary_bottom + 28)
+            rails[key] = rail_y
+            if key in primary:
+                primary_bottom = rail_y + (len(primary_lines[key]) - 1) * 28
+            rail_y += 30
+        cursor = max(max(rails.values(),default=65)+48, primary_bottom+28 if primary_bottom else 0)
+    else:
+        rails = {key:78+i*30 for i,key in enumerate(sources)}
+        cursor = max(rails.values(),default=65)+48
     direct_y = {}
     for key,labels,parent in body_direct:
         direct_y[key] = cursor
@@ -368,14 +396,16 @@ def render(nodes, edges, title, notes=()):
         y = round(sum(child_y)/len(child_y)) if child_y else cursor+62
         x = left+(depth-distance(key))*pitch
         count = len(incoming[key])
-        half = max(32,(count-1)*11+13) if cells[key]['kind'] in ('OR','CHOICE') else 44 if cells[key]['kind'] == 'MUX' else 32
+        half = (max(32,(count-1)*11+13) if cells[key]['kind'] in ('OR','CHOICE')
+                else _mux_half_height(count) if cells[key]['kind'] == 'MUX' else 32)
         # A shared upstream clock can feed many distinct cells at one rank.
         # Those cells must get distinct rows, even when their sole parent has
         # one fixed Y coordinate (DPR fanout is a common example).
         y = max(y,column_bottom.get(x,0)+half+32)
         positions[key] = (x,y)
         column_bottom[x] = y+half+32
-        cursor = max(cursor,y+max(74,(count-1)*11+55))
+        bottom = y + (half + 32 if cells[key]['kind'] == 'MUX' and count > 2 else max(74,(count-1)*11+55))
+        cursor = max(cursor, bottom)
         terms = cells[key].get('control_terms',[])
         if len(terms) > 1:
             cy = max(cursor+28,y+110)
@@ -455,8 +485,26 @@ def render(nodes, edges, title, notes=()):
             drawing.wires.append(dict(net=net,color=CONTROL,points=[end,pin],local=True))
     used_output_y = []
     output_taps = []
+    split_x = output_x-28
+    if group_direct:
+        for parent in sources:
+            if parent not in primary:
+                continue
+            rail_y = rails[parent]
+            used_output_y.append(rail_y)
+            extra = primary_lines[parent][1:]
+            if not extra:
+                continue
+            extra_ports = []
+            for index,label in enumerate(extra, 1):
+                py = rail_y+index*28
+                used_output_y.append(py)
+                extra_ports.append(drawing.port(label,output_x,py,True))
+            output_taps.append((parent,(split_x,rail_y),extra_ports))
     for key,labels,parent in output_groups:
         if parent in primary:
+            if group_direct and primary_groups[parent] == key:
+                continue
             labels = labels[1:] if primary_groups[parent] == key else labels
             if not labels:
                 continue
@@ -476,7 +524,6 @@ def render(nodes, edges, title, notes=()):
             ports.append(drawing.port(label,output_x,py,True))
         if not ports:
             continue
-        split_x = output_x-28
         first = (split_x,ports[0][1])
         if parent in sources:
             request(parent,first,parent)

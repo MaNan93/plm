@@ -20,4 +20,6 @@ ui-screenshots/
 /examples/*/docs/clock_tree.png
 /examples/*/docs/clock_mode*.svg
 /examples/*/docs/clock_mode*.png
-/examples/starsky/verification/
+/examples/*/docs/rst_mux.svg
+/examples/*/docs/rst_mux.png
+/examples/*/verification/

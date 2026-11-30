@@ -21,7 +21,8 @@ class CleanOutputsTests(unittest.TestCase):
                         "docs/clock_notes.svg", "verification/sim.log")
             generated = ("rtl/src/top.sv", "tb/makefile", "sdc/pipe_lane_mapper.sdc",
                          "filelists/flist.f", "filelists/docs-manifest.json",
-                         "docs/clock_tree.svg", "docs/clock_mode0.svg", "docs/clock_mode12.svg")
+                         "docs/clock_tree.svg", "docs/clock_mode0.svg", "docs/clock_mode12.svg",
+                         "docs/rst_mux.svg")
             for name in retained + generated:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)

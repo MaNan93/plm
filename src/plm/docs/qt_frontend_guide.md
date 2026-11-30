@@ -13,7 +13,7 @@ uv run plm-gui
 
 安装包含 Qt 依赖的发行包后，也可以使用 `plm-gui` 或 `plm -gui`。
 安装包不附带仓库中的示例项目；可从任意位置打开项目或新建项目。
-源码启动会发现 `examples/<示例>/config/` 中的四套示例，也兼容已有旧 `test/`、
+源码启动会发现 `examples/<示例>/config/` 中的四套 Starsky 组合示例，也兼容已有旧 `test/`、
 `configs/` 工作区。之前写死的仓库 `test/<示例>` 路径需改成 `examples/<示例>`。
 自动测试的 `tests/fixtures/` 独立维护，不作为日常编辑项目。
 

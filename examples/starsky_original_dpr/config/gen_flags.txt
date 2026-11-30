@@ -5,5 +5,5 @@
 # dpr       = true | false (selects are sync with dpr, comb without)
 arch = original_pipe
 pclk-mode = pclk_as_phy_output
-bus-type = flat
+bus-type = bus
 dpr = true

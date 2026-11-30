@@ -32,10 +32,10 @@ plm generate --config path/to/workspace --module-prefix soc --file-prefix rtl --
 ```
 
 In a source checkout, prepend `uv run`. Named configurations resolve under
-`examples/`, so the editable DPR example can be generated with:
+`examples/`, so the editable Starsky DPR example can be generated with:
 
 ```sh
-uv run plm generate --config dpr --dpr --module-prefix soc --file-prefix rtl --macro-prefix SOC
+uv run plm generate --config starsky_original_dpr --dpr --module-prefix soc --file-prefix rtl --macro-prefix SOC
 ```
 
 The CLI does not reuse the prefixes saved by Qt; pass all three explicitly when

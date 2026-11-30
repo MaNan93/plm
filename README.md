@@ -1,6 +1,6 @@
 # PIPE Lane Mapper
 
-`plm generate --config <workspace>` 同时生成 RTL、TB、时钟 SDC 和 SVG 时钟图；
+`plm generate --config <workspace>` 同时生成 RTL、TB、时钟 SDC 和 SVG 原理图（时钟与复位）；
 Qt 的 Generate 使用相同流程，无需另外运行脚本。
 
 - `sdc/pipe_lane_mapper.sdc`：全部合法模式共用的唯一时钟约束，不写 mode 的 set_case_analysis。
@@ -8,6 +8,7 @@ Qt 的 Generate 使用相同流程，无需另外运行脚本。
 - `rtl/`：仅包含 RTL 源文件。
 - `docs/clock_tree.svg`：与实际 RTL 对应的 mux、gate、OR 和共享时钟连接。
 - `docs/clock_modeN.svg`：各模式的有效时钟路由。
+- `docs/rst_mux.svg`：与实际 `pipe_lane_rst_mux` 对应的复位多路选择与直连路由。
 
 SDC 使用前按文件开头说明替换实例路径和顶层已有源时钟名字；周期与 IO 预算由顶层设置。
 只生成一份 SDC，不固定 mode；共享反馈 lane 共用一个时钟对象。
@@ -56,8 +57,8 @@ Run from the source directory:
 
 ```sh
 uv sync --locked
-uv run plm validate --config dpr
-uv run plm generate --config dpr --dpr
+uv run plm validate --config starsky_original_nodpr
+uv run plm generate --config starsky_original_dpr --dpr
 uv run plm-gui
 ```
 
@@ -70,12 +71,12 @@ Current documentation and the directory layout are indexed in
 [docs/screenshot/index.html](docs/screenshot/index.html).
 
 Editable examples under `examples/` retain their input `config/` only. Generate
-their ignored `rtl/` and `tb/` outputs with `make`, or for example
-`uv run plm generate --config dpr --dpr`. Automatic tests continue to use the
-independent, reviewed inputs and golden hashes under `tests/fixtures/`.
-See [the examples guide](examples/README.md) for the configurations and
+their ignored `rtl/`, `tb/`, `sdc/`, `docs/*.svg` and `filelists/` outputs with `make`,
+or for example `uv run plm generate --config starsky_original_dpr --dpr`. Automatic tests
+continue to use the independent, reviewed inputs and golden hashes under `tests/fixtures/`.
+See [the examples guide](examples/README.md) for the four Starsky combinations and
 their generation options. After migrating from `test/`, update explicit paths
-such as `test/dpr` to `examples/dpr`; `--config dpr` continues to work.
+such as `test/<SET>` to `examples/<SET>` or your own workspace path.
 
 Rendering and theme performance can be measured with `scripts/profile_ui.py`
 and `scripts/profile_themes.py`. Write temporary reports to `build/`; build

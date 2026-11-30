@@ -42,6 +42,12 @@ class DprClockTests(unittest.TestCase):
             for lane in g.lanes:
                 self.assertIn(f".clk_out(dpr_rx_clk[{lane}])", clocks)
                 self.assertIn(f".en(rxclk_en_g{g.gid}_l{lane}[{g.n}])", clocks)
+                for cid in g.cands:
+                    m = next(mm for mm in self.cfg.modes if g.owners[mm] == cid)
+                    cl = self.cfg.mapping[m][lane][1]
+                    cname = self.cfg.controllers[cid].lname
+                    self.assertIn(f"assign {cname}_rx_clk[{cl}] = rx_clk[{lane}];", clocks)
+        self.assertNotIn("u_rxclk_gate_g1_l3_b", clocks)
 
     def test_non_dpr_clocks_are_combinational_in_both_architectures(self):
         for mode in ("pclk_as_phy_input", "pclk_as_phy_output"):
@@ -56,13 +62,15 @@ class DprClockTests(unittest.TestCase):
                 selects = rtl.gen_sel_gen(self.cfg, "comb", mode, False)
                 self.assertNotIn(".SYNC(1'b1)", selects)
                 if mode == "pclk_as_phy_input":
+                    self.assertNotIn("rxclk_en_", selects)
+                    self.assertNotIn("u_rxclk_mux_", clocks)
                     for g in self.cfg.groups:
-                        if not g.is_direct:
-                            for lane in g.lanes:
-                                self.assertIn(
-                                    f"assign rxclk_en_g{g.gid}_l{lane} = dec_tgt.g{g.gid};",
-                                    selects,
-                                )
+                        for lane in g.lanes:
+                            for cid in g.cands:
+                                m = next(mm for mm in self.cfg.modes if g.owners[mm] == cid)
+                                cl = self.cfg.mapping[m][lane][1]
+                                cname = self.cfg.controllers[cid].lname
+                                self.assertIn(f"assign {cname}_rx_clk[{cl}] = rx_clk[{lane}];", clocks)
 
     def test_rx_data_and_clock_share_rx_domain_ownership(self):
         source = rtl.gen_top(self.cfg, "pclk_as_phy_input", dpr=True)
