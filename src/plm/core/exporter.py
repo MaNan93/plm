@@ -439,7 +439,9 @@ def _export_rtl_into(plan, out_dir, *, display_out=None, log=None):
     log(f"RTL   : {shown_out}")
     files = {
         src / "pipe_lane_signal_pkg.sv": rtl.gen_pkg(plan, options.dpr),
-        src / "pipe_lane_mode_dec.sv": rtl.gen_decoder(plan, options.dpr),
+        src / "pipe_lane_mode_dec.sv": rtl.gen_decoder(
+            plan, options.dpr, options.default_mode
+        ),
         src / "pipe_lane_sel_gen.sv": rtl.gen_sel_gen(
             plan, options.sel_mode, options.pclk_mode, options.dpr
         ),
@@ -490,7 +492,7 @@ def _export_tb_into(plan, out_rtl, *, display_tb=None, log=None):
     _write_text(
         tb_file,
         format_sv(
-            names.sv_source(tb.gen_tb(plan, options.pclk_mode, options.dpr)),
+            names.sv_source(tb.gen_tb(plan, options.pclk_mode, options.dpr, default_mode=options.default_mode)),
             options.verible_path,
             options.verible_flags,
         ),

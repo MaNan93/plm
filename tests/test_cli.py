@@ -134,6 +134,46 @@ class CliEntryPointTests(unittest.TestCase):
             self.assertEqual(cli.cmd_gui(["-style", "Fusion"]), 17)
         launch.assert_called_once_with(["-style", "Fusion"])
 
+    @mock.patch("plm.core.verible.find_verible", return_value=None)
+    def test_generate_default_mode_flag(self, _formatter):
+        from plm.core.workspace import save_workspace_content
+        from test_core import valid_payload
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            payload = valid_payload()
+            payload["controllers"].extend([
+                {"ctrl_id": "1", "ctrl_name": "CtrlB", "max_width": "1"},
+                {"ctrl_id": "2", "ctrl_name": "CtrlC", "max_width": "1"},
+            ])
+            payload["mapping"] = {
+                "lane_count": 2,
+                "rows": [
+                    {"mode": "0", "lane0": "0-0", "lane1": "0-1"},
+                    {"mode": "1", "lane0": "0-0", "lane1": "1-0"},
+                    {"mode": "2", "lane0": "0-0", "lane1": "2-0"},
+                ],
+            }
+            payload["gen_flags"] = {"default-mode": "1"}
+            save_workspace_content(root, payload)
+            args = ["--config", str(root), "--quiet"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.cmd_generate(args)
+            decoder = root / "rtl/src/pipe_lane_mode_dec.sv"
+            self.assertIn("default: begin  // fallback to default mode 0", decoder.read_text())
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.cmd_generate(args + ["--default-mode", "2"])
+            self.assertIn("default: begin  // fallback to default mode 2", decoder.read_text())
+            before = decoder.read_bytes()
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                cli.cmd_generate(args + ["--default-mode", "not-an-int"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(decoder.read_bytes(), before)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                cli.cmd_generate(args + ["--default-mode", "-1"])
+            self.assertIn("Generation validation failed", str(error.exception))
+            self.assertEqual(decoder.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

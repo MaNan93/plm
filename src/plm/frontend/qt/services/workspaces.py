@@ -50,11 +50,13 @@ class WorkspaceService:
             "pclk_as_phy_input" if arch == "serdes" else "pclk_as_phy_output"
         )
         formatter = self.formatter_provider()
+        default_mode = flags.get("default-mode", 0)
         return GenerationOptions(
             arch=arch,
             pclk_mode=pclk_mode,
             dpr=bool(flags.get("dpr")),
             bus_type=flags.get("bus-type") or "bus",
+            default_mode=0 if default_mode is None or default_mode == "" else default_mode,
             module_prefix=flags.get("module_prefix", ""),
             file_prefix=flags.get("file_prefix", ""),
             macro_prefix=flags.get("macro_prefix", ""),

@@ -99,7 +99,7 @@ lane 归属要在运行时随 mode 切换，夹在 controller 和 PHY 中间的�
 | `lane_mapping.csv` | 每个 mode 下，每条 PHY lane 归哪个 controller 的哪条 lane |
 | `pipe_signals.csv` | 要经过 mapper 的 PIPE 信号，以及各自的 `safe_state` / `tie_off` |
 
-CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type`）需要显式传入。Qt 直接使用同样的 GenerationOptions 调用核心。
+CLI 的生成参数（`--arch` / `--pclk-mode` / `--dpr` / `--bus-type` / `--default-mode`）需要显式传入。Qt 直接使用同样的 GenerationOptions 调用核心。
 同目录下的 `gen_flags.txt` 是 Qt 前端自己的记忆，CLI 不读，见 2.4 节。
 
 输出——`<SET>/rtl/` 和 `<SET>/tb/`：
@@ -368,7 +368,7 @@ connection 的外部端口表示，mapper 内部的 struct 端口、时钟/复�
 
 ### 2.4 生成参数：CLI 选项与 Qt 工作区记忆
 
-CLI 的架构、PCLK、DPR、Connection 总线类型与三个命名前缀来自命令行选项，
+CLI 的架构、PCLK、DPR、Connection 总线类型、Default Mode 与三个命名前缀来自命令行选项，
 省略时使用 CLI 默认值；不会从 `gen_flags.txt` 读取。Qt 从界面和该工作区保存的
 选择构造 `GenerationOptions`，直接调用共享核心。
 
@@ -376,14 +376,14 @@ CLI 的架构、PCLK、DPR、Connection 总线类型与三个命名前缀来自�
 |---|---|
 | 手敲命令行 | 自己写在命令里 |
 | `make <SET>` | 顶层 `Makefile` 里的 `SETFLAGS_<SET>` 变量（见第 5 节） |
-| Qt 前端 | Generation 页上的架构、PCLK、Connection 总线类型、DPR 和三个命名前缀 |
+| Qt 前端 | Generation 页上的架构、PCLK、Connection 总线类型、Default Mode、DPR 和三个命名前缀 |
 
 配置目录下还有个 `gen_flags.txt`，但那是 **Qt 前端自己的记忆**：前端保存时写、
 打开 workspace 时读回来恢复上次的选择。CLI 不看它，`make` 也不看它，
 所以手敲命令行或跑 `make` 时改这个文件没有任何效果。
 
 不传就是 CLI 默认值：`--arch original_pipe --pclk-mode pclk_as_phy_output
---bus-type bus`，不开 dpr。`--arch` 和 `--pclk-mode` 只传一个时，另一个自动补全。
+--bus-type bus --default-mode 0`，不开 dpr。`--arch` 和 `--pclk-mode` 只传一个时，另一个自动补全。
 
 ## 3. `plm generate`：生成匹配的 RTL 与 testbench
 
@@ -398,6 +398,7 @@ plm generate --config <SET> [其它参数]
 | `--arch {original_pipe,serdes}` | `original_pipe` | PHY 宏类型；只传它时 pclk-mode 自动补全 |
 | `--pclk-mode {pclk_as_phy_output,pclk_as_phy_input}` | `pclk_as_phy_output` | PCLK 归属架构；方向名称以 PHY 端口为视角；只传它时 arch 自动补全 |
 | `--bus-type {flat,bus}` | `bus` | Connection 信号端口：flat 为一维向量，bus 为二维 lane 数组 |
+| `--default-mode MODE` | `0` | 默认 PCIe mode：`mode` 收到未定义的无效编码时，RTL 回退到该有效 mode 的路由与功能 |
 | `--dpr` | 关闭 | 生成并例化 DPR overlay；同时决定选择方式（开为 sync，关为 comb） |
 | `--module-prefix TEXT` | 空 | 给生成的模块名和 package 名加前缀，末尾缺 `_` 时自动补上 |
 | `--file-prefix TEXT` | 空 | 给所有 `.sv` 文件名加前缀，末尾缺 `_` 时自动补上 |

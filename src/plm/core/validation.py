@@ -216,6 +216,13 @@ def load_generation_plan_from_payload(payload, options):
 
 def _build_generation_plan(config, options, files):
     option_issues = [ValidationIssue("generation", message) for message in options.errors()]
+    if not option_issues and options.default_mode not in config.modes:
+        option_issues.append(
+            ValidationIssue(
+                "generation",
+                f"default_mode {options.default_mode} is not in defined modes {config.modes}",
+            )
+        )
     if option_issues:
         raise ValidationError(option_issues)
     name_issues = [

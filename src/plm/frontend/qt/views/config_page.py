@@ -348,8 +348,17 @@ class ConfigPage(RoundedCanvasFrame):
     def update_title(self, project_name):
         self.header.title_label.setText(project_name)
 
+    def _sync_default_mode_choices(self, rows=None):
+        rows = self.mapping_editor.rows() if rows is None else rows
+        raw_modes = [str(row.get("mode", "")).strip() for row in rows]
+        modes = [m for m in raw_modes if m]
+        if modes and all(m.isdigit() for m in modes):
+            modes = sorted(set(modes), key=int)
+        self.generation_editor.set_modes(modes or ["0"])
+
     def _mark_dirty(self):
         self.mapping_editor.controllers = self.controllers_editor.rows()
+        self._sync_default_mode_choices()
         payload = self.content()
         if self._history and payload == self._history[self._history_index]:
             return
@@ -445,6 +454,7 @@ class ConfigPage(RoundedCanvasFrame):
             f"lane{index}" for index in range(lanes)
         ])
         self.signals_editor.set_rows(payload.get("signals", []))
+        self._sync_default_mode_choices(mapping.get("rows", []))
         self.generation_editor.set_flags(payload.get("gen_flags") or {})
 
     def set_validation_issues(self, issues):

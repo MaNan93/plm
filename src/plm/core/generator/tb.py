@@ -37,7 +37,7 @@ def _emit_clk_period_chk(L, indent, sig_expr, exp_ns_expr, ctx_expr):
     L.append(f"{ind}end")
 
 
-def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
+def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False, default_mode=0):
     """Generate a self-checking testbench for this config set, written to
     <set>/tb/tb_pipe_lane_mapper.sv.
 
@@ -49,6 +49,8 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
       5. phy_rst_n follows the current owner's ctrl_rst_n
       6. For SerDes, MAC->PHY phy_perst_n follows the owner's ctrl_perst_n
     """
+    if default_mode not in cfg.modes:
+        raise ValueError(f"default_mode {default_mode} is not in configured modes {cfg.modes}")
     nm = len(cfg.modes)
     LC, NC = cfg.lane_count, cfg.num_ctrl
     ctrls = [cfg.controllers[c] for c in sorted(cfg.controllers)]
@@ -345,7 +347,12 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             L.append(f"                {lane_idx}: return {cid};")
         L.append("                default: return -1;")
         L.append("            endcase")
-    L.append("            default: return -1;")
+    L.append("            default: case (lane_idx)")
+    for lane_idx in range(LC):
+        cid, _ = cfg.mapping[default_mode][lane_idx]
+        L.append(f"                {lane_idx}: return {cid};")
+    L.append("                default: return -1;")
+    L.append("            endcase")
     L.append("        endcase")
     L.append("    endfunction")
     L.append("")
@@ -358,7 +365,12 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
             L.append(f"                {lane_idx}: return {cl};")
         L.append("                default: return -1;")
         L.append("            endcase")
-    L.append("            default: return -1;")
+    L.append("            default: case (lane_idx)")
+    for lane_idx in range(LC):
+        _, cl = cfg.mapping[default_mode][lane_idx]
+        L.append(f"                {lane_idx}: return {cl};")
+    L.append("                default: return -1;")
+    L.append("            endcase")
     L.append("        endcase")
     L.append("    endfunction")
     L.append("")
@@ -976,12 +988,13 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
     # check_mode()'s own per-lane/per-controller clock-period checks,
     # which each block for a couple of clock edges) keeps this from
     # nuisance-timing-out just because SETTLE (or NC) changes later.
-    n_switches = (nm - 1) + (2 if nm >= 2 else 0)
+    invalid_modes = [m for m in range(1 << mode_width(nm)) if m not in cfg.modes]
+    n_switches = (nm - 1) + (2 if nm >= 2 else 0) + (2 if invalid_modes else 0)
     n_settle_waits = (
         1 + n_switches * (1 if dpr else 3) + 2 * NC + (2 * len(cfg.groups) if dpr else 0)
     )
 
-    def switch_mode(old, new):
+    def switch_mode(old, new, *, drive_mode=None):
         """Emit one mode change the way the generated design allows it.
 
         With --dpr the selects are synchronized (non-overlap), so mode moves
@@ -990,18 +1003,19 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
         is held in reset across the change, which is the usage contract the
         mode-switch monitor above checks.
         """
+        target = new if drive_mode is None else drive_mode
         moved = sorted({
             cid for g in cfg.groups if g.owners[old] != g.owners[new]
             for cid in (g.owners[old], g.owners[new])
         })
         if dpr or not moved:
-            return [f"        mode = {new}; #SETTLE;"]
+            return [f"        mode = {target}; #SETTLE;"]
         held = sum(1 << cid for cid in moved)
         names = ", ".join(cfg.controllers[cid].name for cid in moved)
         return [
-            f"        // mode {old} -> {new}: hold {names} in reset across the switch",
+            f"        // mode {old} -> {target}: hold {names} in reset across the switch",
             f"        ctrl_rst_n = ~{NC}'b{held:0{NC}b}; #SETTLE;",
-            f"        mode = {new}; #SETTLE;",
+            f"        mode = {target}; #SETTLE;",
             "        ctrl_rst_n = '1; #SETTLE;",
         ]
 
@@ -1049,6 +1063,16 @@ def gen_tb(cfg, pclk_mode="pclk_as_phy_output", dpr=False):
         L += switch_mode(cfg.modes[-1], cfg.modes[0])
         L.append(f"        check_mode({cfg.modes[0]});")
         L += switch_mode(cfg.modes[0], cfg.modes[-1])
+        L.append(f"        check_mode({cfg.modes[-1]});")
+    if invalid_modes:
+        invalid_m = invalid_modes[-1]
+        L.append("")
+        L.append(f"        // invalid mode encoding {invalid_m}: verify fallback to default mode {default_mode}")
+        L += switch_mode(cfg.modes[-1], default_mode, drive_mode=invalid_m)
+        L.append(f"        check_mode({default_mode});")
+        if phy_input_mode:
+            L.append(f"        check_perst({default_mode});")
+        L += switch_mode(default_mode, cfg.modes[-1])
         L.append(f"        check_mode({cfg.modes[-1]});")
     L.append("")
 

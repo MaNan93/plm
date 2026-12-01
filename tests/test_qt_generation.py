@@ -56,7 +56,7 @@ class GenerationIntegrationTests(unittest.TestCase):
         page = window.config_page
         page.tabs.setCurrentIndex(3)
         editor = page.generation_editor
-        fields = (editor.arch, editor.pclk_mode, editor.bus_type, editor.dpr,
+        fields = (editor.arch, editor.pclk_mode, editor.bus_type, editor.default_mode, editor.dpr,
                   *editor._prefix_edits.values())
         for theme in ("light", "dark"):
             window.apply_theme(theme)
@@ -186,6 +186,65 @@ class GenerationIntegrationTests(unittest.TestCase):
         window.config_page.set_content(payload)
         self.assertEqual(window.config_page.generation_editor.bus_type.currentText(), "unknown")
         with self.assertRaisesRegex(ValidationError, "bus_type"):
+            self.service.validate(window.config_page.content())
+
+    def test_default_mode_is_undoable_persisted_synced_with_mapping_and_drives_rtl(self):
+        controller, window = self.window()
+        page = window.config_page
+        editor = page.generation_editor
+        # Switch to a 3-mode (mode[1:0], 0..2 valid, 3 invalid) topology.
+        payload = window.config_page.content()
+        payload["controllers"] = [
+            {"ctrl_id": "0", "ctrl_name": "CtrlA", "max_width": "4"},
+            {"ctrl_id": "1", "ctrl_name": "CtrlB", "max_width": "2"},
+            {"ctrl_id": "2", "ctrl_name": "CtrlC", "max_width": "1"},
+        ]
+        payload["mapping"] = {
+            "lane_count": 4,
+            "rows": [
+                {"mode": "0", "lane0": "0-0", "lane1": "0-1", "lane2": "0-2", "lane3": "0-3"},
+                {"mode": "1", "lane0": "0-0", "lane1": "0-1", "lane2": "1-0", "lane3": "1-1"},
+                {"mode": "2", "lane0": "0-0", "lane1": "0-1", "lane2": "1-0", "lane3": "2-0"},
+            ],
+        }
+        page.set_content(payload)
+        wait_for_idle(self.app)
+        self.assertEqual(
+            [editor.default_mode.itemText(i) for i in range(editor.default_mode.count())],
+            ["0", "1", "2"],
+        )
+        self.assertEqual(editor.default_mode.currentText(), "0")
+        controller.generate_current()
+        wait_for_idle(self.app)
+        self.assertEqual(controller.generation_state, "up_to_date")
+
+        editor.default_mode.setCurrentText("2")
+        wait_for_idle(self.app)
+        self.assertTrue(page.dirty)
+        self.assertEqual(controller.generation_state, "out_of_date")
+        page.undo()
+        self.assertEqual(editor.default_mode.currentText(), "0")
+        page.redo()
+        self.assertEqual(editor.default_mode.currentText(), "2")
+        wait_for_idle(self.app)
+        controller.generate_current()
+        wait_for_idle(self.app)
+        self.assertEqual(controller.generation_state, "up_to_date")
+
+        root = controller.current_project.config_dir.parent
+        decoder = (root / "rtl/src/pipe_lane_mode_dec.sv").read_text(encoding="utf-8")
+        self.assertIn("default: begin  // fallback to default mode 2", decoder)
+        self.assertEqual(self.service.load(controller.current_project)["gen_flags"]["default-mode"], 2)
+        controller.reload_project(controller.current_project.name)
+        wait_for_idle(self.app)
+        self.assertEqual(editor.default_mode.currentText(), "2")
+        self.assertFalse(page.dirty)
+
+        bad_payload = window.config_page.content()
+        bad_payload["gen_flags"]["default-mode"] = 7
+        window.config_page.set_content(bad_payload)
+        self.assertEqual(editor.default_mode.currentText(), "7")
+        with self.assertRaisesRegex(ValidationError, "default_mode"):
             self.service.validate(window.config_page.content())
 
     def test_prefix_inputs_are_undoable_and_persist_across_reload(self):

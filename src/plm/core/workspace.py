@@ -165,11 +165,19 @@ def read_gen_flags(path):
     # changing the generated hardware architecture on the next save.
     arch_val = raw_arch or arch_val
     pclk_mode_val = raw_pclk or pclk_mode_val
+    raw_default_mode = flags.get("default-mode", "")
+    if raw_default_mode == "":
+        default_mode_val = 0
+    elif raw_default_mode.isdigit():
+        default_mode_val = int(raw_default_mode)
+    else:
+        default_mode_val = raw_default_mode
     result = {
         "arch": arch_val,
         "pclk-mode": pclk_mode_val,
         "dpr": flags.get("dpr", "").strip().lower() in ("1", "true", "yes", "on"),
         "bus-type": flags.get("bus-type") or "bus",
+        "default-mode": default_mode_val,
     }
     result.update({name: flags[name] for name in ("module_prefix", "file_prefix", "macro_prefix")
                    if flags.get(name)})
@@ -189,10 +197,11 @@ def write_gen_flags(path, flags):
     path = Path(path)
     lines = [
         "# Written by the PLM Qt front end; the CLI does not read this file.",
-        "# arch      = original_pipe | serdes",
-        "# pclk-mode = pclk_as_phy_output | pclk_as_phy_input",
-        "# bus-type  = flat | bus",
-        "# dpr       = true | false (selects are sync with dpr, comb without)",
+        "# arch         = original_pipe | serdes",
+        "# pclk-mode    = pclk_as_phy_output | pclk_as_phy_input",
+        "# bus-type     = flat | bus",
+        "# default-mode = 0  (fallback valid mode when mode encoding is invalid)",
+        "# dpr          = true | false (selects are sync with dpr, comb without)",
     ]
     header_lines = len(lines)
     arch = flags.get("arch")
@@ -204,6 +213,9 @@ def write_gen_flags(path, flags):
     bus_type = flags.get("bus-type")
     if bus_type:
         lines.append(f"bus-type = {bus_type}")
+    default_mode = flags.get("default-mode")
+    if default_mode is not None and default_mode != "":
+        lines.append(f"default-mode = {default_mode}")
     if flags.get("dpr"):
         lines.append("dpr = true")
     for name in ("module_prefix", "file_prefix", "macro_prefix"):

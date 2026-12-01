@@ -63,6 +63,10 @@ def _add_generation_args(parser):
         "bus=two-dimensional lane arrays (default).",
     )
     parser.add_argument(
+        "--default-mode", type=int, default=0, metavar="MODE",
+        help="Default valid PCIe mode used when mode receives an invalid encoding (default: 0).",
+    )
+    parser.add_argument(
         "--arch", choices=list(ARCH_VALUES), default=None, help=ARCH_HELP
     )
     parser.add_argument(
@@ -131,6 +135,7 @@ def cmd_generate(argv):
         verible_flags=_parse_verible_flags(args.verible_flags),
         quiet=args.quiet,
         bus_type=args.bus_type,
+        default_mode=args.default_mode,
         module_prefix=args.module_prefix,
         file_prefix=args.file_prefix,
         macro_prefix=args.macro_prefix,

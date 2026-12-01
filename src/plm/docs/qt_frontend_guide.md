@@ -107,6 +107,7 @@ Generation 页提供以下参数：
 | `arch` | 用户选择 `original_pipe` / `serdes` |
 | `pclk-mode` | 只读显示，由 `arch` 自动决定：`original_pipe` → `pclk_as_phy_output`，`serdes` → `pclk_as_phy_input` |
 | `bus-type` | Connection 端口形式：`bus`（默认二维数组） / `flat`（一维向量）；控制器端口仍各自独立 |
+| `default-mode` | 默认 PCIe mode（下拉列出当前配置的有效 mode，默认 `0`）；当外部 `mode` 传入无效编码时，RTL 回退到该 mode 功能 |
 | `dpr` | 两种 PCLK 模式都支持；同时决定选择方式：启用为 `sync`，不启用为 `comb` |
 | `module_prefix` | 模块与 package 名前缀 |
 | `file_prefix` | 全部生成 `.sv` 文件名前缀 |

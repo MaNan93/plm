@@ -270,7 +270,11 @@ class GenerationEditor(QtWidgets.QWidget):
         self.bus_type.addItems(BUS_TYPE_VALUES)
         self.bus_type.setCurrentText("bus")
         self.bus_type.setToolTip("flat：一维向量；bus：二维 lane 数组。")
-        for control in (self.arch, self.pclk_mode, self.bus_type):
+        self.default_mode = StyledComboBox()
+        self.default_mode.addItems(["0"])
+        self.default_mode.setCurrentText("0")
+        self.default_mode.setToolTip("默认 PCIe mode：当传入无效的 mode 编码时，RTL 回退到该 mode 对应的功能。")
+        for control in (self.arch, self.pclk_mode, self.bus_type, self.default_mode):
             control.setAttribute(QtCore.Qt.WA_LayoutUsesWidgetRect)
             control.setMaximumWidth(FORM_FIELD_MAX_WIDTH)
         self.dpr = QtWidgets.QCheckBox("启用 DPR")
@@ -279,6 +283,7 @@ class GenerationEditor(QtWidgets.QWidget):
         architecture.addRow("PHY 架构", self.arch)
         architecture.addRow("PCLK 模式", self.pclk_mode)
         architecture.addRow("Connection 总线类型", self.bus_type)
+        architecture.addRow("Default Mode", self.default_mode)
         architecture.addRow("DPR", self.dpr)
         for row in range(architecture.rowCount()):
             architecture.itemAt(row, QtWidgets.QFormLayout.LabelRole).widget().setMinimumWidth(FORM_LABEL_WIDTH)
@@ -331,7 +336,7 @@ class GenerationEditor(QtWidgets.QWidget):
         )
         actions.addStretch(1)
         self.arch.currentIndexChanged.connect(self._sync_pclk)
-        for control in (self.arch, self.pclk_mode, self.bus_type):
+        for control in (self.arch, self.pclk_mode, self.bus_type, self.default_mode):
             control.currentIndexChanged.connect(self.changed.emit)
         self.dpr.toggled.connect(lambda _enabled: self.changed.emit())
         self._label_timer = QtCore.QTimer(self)
@@ -414,8 +419,23 @@ class GenerationEditor(QtWidgets.QWidget):
         self._set_combo_value(self.pclk_mode, target)
         self.pclk_mode.blockSignals(False)
 
+    def set_modes(self, modes):
+        items = []
+        for value in modes:
+            text = str(value).strip()
+            if text and text not in items:
+                items.append(text)
+        if not items:
+            items = ["0"]
+        current = self.default_mode.currentText()
+        self.default_mode.blockSignals(True)
+        self.default_mode.clear()
+        self.default_mode.addItems(items)
+        self._set_combo_value(self.default_mode, current or items[0])
+        self.default_mode.blockSignals(False)
+
     def set_flags(self, flags):
-        controls = (self.arch, self.pclk_mode, self.bus_type, self.dpr,
+        controls = (self.arch, self.pclk_mode, self.bus_type, self.default_mode, self.dpr,
                     *self._prefix_edits.values())
         for widget in controls:
             widget.blockSignals(True)
@@ -427,6 +447,11 @@ class GenerationEditor(QtWidgets.QWidget):
         if pclk_mode:
             self._set_combo_value(self.pclk_mode, pclk_mode)
         self._set_combo_value(self.bus_type, flags.get("bus-type") or "bus")
+        default_mode = flags.get("default-mode", 0)
+        self._set_combo_value(
+            self.default_mode,
+            "0" if default_mode is None or default_mode == "" else str(default_mode),
+        )
         self.dpr.setChecked(bool(flags.get("dpr")))
         for name, edit in self._prefix_edits.items():
             edit.setText(flags.get(name) or "")
@@ -434,11 +459,14 @@ class GenerationEditor(QtWidgets.QWidget):
             widget.blockSignals(False)
 
     def flags(self):
+        raw_default_mode = self.default_mode.currentText().strip()
+        default_mode = int(raw_default_mode) if raw_default_mode.isdigit() else raw_default_mode
         flags = {
             "arch": self.arch.currentText(),
             "pclk-mode": self.pclk_mode.currentText(),
             "dpr": self.dpr.isChecked(),
             "bus-type": self.bus_type.currentText(),
+            "default-mode": default_mode,
         }
         flags.update({name: edit.text() for name, edit in self._prefix_edits.items() if edit.text()})
         return flags

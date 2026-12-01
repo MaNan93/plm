@@ -193,7 +193,7 @@ link 跑起来的时候。
 ```
 pipe_lane_mapper_connection (可选的 flat 包装层，见下)
  └─ pipe_lane_mapper
-     ├─ u_mode_dec   (pipe_lane_mode_dec)  mode 译码，纯组合输出 dec_tgt
+     ├─ u_mode_dec   (pipe_lane_mode_dec)  mode 译码，纯组合输出 dec_tgt（无效编码回退到 default_mode）
      ├─ u_sel_gen    (pipe_lane_sel_gen)   各 group/lane 的 pipe_lane_sel_sync，输出同步后的选择信号
      ├─ u_clk_router (pipe_lane_clk_router)   两套时钟架构各自的 PCLK 生成/路由 + 无毛刺切换
      ├─ u_rst_mux    (pipe_lane_rst_mux)   复位 mux，接 dec_tgt（未同步，随 mode 立即变化）
@@ -324,7 +324,8 @@ group。这个分组规则不是任意选择，而是由 1.3 节约束 A 反推�
 ### 3.3 dec_tgt 与 sel_tgt：两级选择信号
 
 `pipe_lane_mode_dec` 产生的 `dec_tgt` 是纯组合输出，`mode` 变化后同一
-拍就反映新的 owner；这个原始值经过 `pipe_lane_sel_gen` 里的
+拍就反映新的 owner（若配置了未定义的无效 `mode` 编码，则按 `default_mode`
+译码输出，默认回退到 mode 0）；这个原始值经过 `pipe_lane_sel_gen` 里的
 `pipe_lane_sel_sync` 同步之后，才变成真正驱动数据通路/时钟切换的信号
 （`pclk_as_phy_output` 模式下是 group 级的 `sel_tgt`，`pclk_as_phy_input`
 模式下是按 lane 拆开的 `seltgt_gN_lL`，见 3.5.2 节）。

@@ -114,11 +114,14 @@ def gen_pkg(cfg, dpr=False):
 # ---------------------------------------------------------------- decoder
 
 
-def gen_decoder(cfg, dpr=False):
+def gen_decoder(cfg, dpr=False, default_mode=0):
+    if default_mode not in cfg.modes:
+        raise ValueError(f"default_mode {default_mode} is not in configured modes {cfg.modes}")
     nm = len(cfg.modes)
     L = [
         "// mode decoding: produces each lane group's target owner, and each",
         "// controller's target pclk source. Purely combinational, no state.",
+        f"// Invalid mode encodings fall back to default mode {default_mode}.",
         "//",
         "// Output feeds directly into NOV's tgt port; NOV handles cross-domain",
         "// synchronization and interlocking.",
@@ -148,8 +151,16 @@ def gen_decoder(cfg, dpr=False):
                 f"  // {cfg.controllers[g.owners[m]].name}"
             )
         L.append("            end")
-    L.append("            default: begin")
-    L.append("                sel_tgt = '0;")
+    L.append(f"            default: begin  // fallback to default mode {default_mode}")
+    if mux_groups:
+        for g in mux_groups:
+            b = g.branch_of(g.owners[default_mode])
+            L.append(
+                f"                sel_tgt.g{g.gid} = {g.n}'b{1 << b:0{g.n}b};"
+                f"  // {cfg.controllers[g.owners[default_mode]].name}"
+            )
+    else:
+        L.append("                sel_tgt = '0;")
     L.append("            end")
     L.append("        endcase")
     L.append("    end")

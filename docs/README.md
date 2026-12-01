@@ -47,7 +47,7 @@ uv run python run.py -gui
 uv run python -m unittest discover -s tests -v
 uv run python scripts/check_ui_scaling.py --output build/ui-scaling.json
 uv build
-uv run python scripts/check_wheel.py dist/plm-3.0.9-py3-none-any.whl --sdist dist/plm-3.0.9.tar.gz
+uv run python scripts/check_wheel.py dist/plm-3.0.10-py3-none-any.whl --sdist dist/plm-3.0.10.tar.gz
 ```
 
 完整回归默认跳过四项可选 RTL 仿真；在配置好 VCS 和许可的 WSL 中运行

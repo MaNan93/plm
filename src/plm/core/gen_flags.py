@@ -57,6 +57,7 @@ class GenerationOptions:
     verible_flags: dict = None
     quiet: bool = False
     bus_type: str = "bus"
+    default_mode: int = 0
     module_prefix: str = ""
     file_prefix: str = ""
     macro_prefix: str = ""
@@ -86,6 +87,10 @@ class GenerationOptions:
             errors.append(
                 f"bus_type must be one of {', '.join(BUS_TYPE_VALUES)} "
                 f"(got {self.bus_type!r})"
+            )
+        if isinstance(self.default_mode, bool) or not isinstance(self.default_mode, int) or self.default_mode < 0:
+            errors.append(
+                f"default_mode must be a non-negative integer (got {self.default_mode!r})"
             )
         if self.arch in ARCH_PCLK_MODE and self.pclk_mode in PCLK_MODE_VALUES:
             required = ARCH_PCLK_MODE[self.arch]
@@ -121,6 +126,7 @@ class GenerationOptions:
             "sel_mode": self.sel_mode,
             "dpr": bool(self.dpr),
             "bus_type": self.bus_type,
+            "default_mode": self.default_mode,
         }
         for name in ("module_prefix", "file_prefix", "macro_prefix"):
             if getattr(self, name):

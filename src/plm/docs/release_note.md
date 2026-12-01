@@ -5,6 +5,38 @@
 2026-10-17 清理了已被新实现替代的阶段资料和重复截图；历史条目中提到的旧路径
 可从对应 Git 提交查看，现用仓库文档统一由 `docs/README.md` 索引。
 
+## 3.0.10（2026-12-01）
+
+### 2026-12-01：Generation 页面、CLI 与 RTL 解码新增 `default mode` 回退选项，版本升级至 3.0.10
+
+- `src/plm/core/gen_flags.py`、`src/plm/core/plan.py`、`src/plm/core/validation.py`、`src/plm/core/workspace.py`：
+  新增 `GenerationOptions.default_mode: int = 0`（对应 `gen_flags.txt` 中的 `default-mode` 字段），
+  默认值为 `0`；校验其为非负整数且必须存在于当前工程 `lane_mapping.csv` 的有效 `modes` 集合中，
+  同时写入清单基线以参与构建哈希与过期检测。向后兼容未包含 `default-mode` 的旧版 `gen_flags.txt`
+  （默认回退为 mode `0`）。
+- `src/plm/core/generator/rtl.py`、`src/plm/core/exporter.py`：`pipe_lane_mode_dec`
+  的 `case (mode)` `default:` 分支由清零输出改为按所配置的 `default_mode` 译码输出，
+  使输入未定义的无效 `mode` 编码（例如 6 模式 `mode[2:0]` 配置为 `6`/`7`，或 3 模式 `mode[1:0]`
+  配置为 `3`）时，下游选择信号、复位、时钟路由及 M2P/P2M 通路均按 `default_mode` 工作。
+- `src/plm/core/generator/tb.py`：生成测试平台中的预期归属查询（`owner_of` / `ctrl_lane_of`）
+  与无效编码刺激检查同步采用 `default_mode`；当有效 `mode` 数少于 `2 ** mode_width` 时，
+  自检会驱动未定义编码并校验 DUT 行为与 `default_mode` 一致，随后切回末尾有效模式。
+- `src/plm/cli/main.py`、`src/plm/frontend/qt/widgets/config_editor.py`、`src/plm/frontend/qt/views/config_page.py`、
+  `src/plm/frontend/qt/services/workspaces.py`：CLI `plm generate` 新增 `--default-mode MODE` 参数（默认 `0`）；
+  Qt 前端 Generation 页面 Architecture 卡片新增可撤销/重做的 **Default Mode** 下拉框，
+  随 `lane_mapping` 有效模式列表实时同步。
+- 同步更新 `docs/design_notes.md`、`src/plm/docs/tool_usage.md`、`src/plm/docs/qt_frontend_guide.md`、
+  `tests/test_core.py`、`tests/test_cli.py`、`tests/test_qt_generation.py`、全部四套
+  `tests/fixtures/samples/*/expected.json`（仅更新 `rtl/src/pipe_lane_mode_dec.sv` 与
+  `tb/tb_pipe_lane_mapper.sv` 哈希）及四套 `examples/starsky_*` 示例工程。
+- 版本升级至 `3.0.10`：同步更新 `pyproject.toml`、`src/plm/__init__.py`、`uv.lock`、`README.md`、
+  `docs/README.md` 及 `scripts/check_wheel.py`，重新构建并校验 `dist/plm-3.0.10-py3-none-any.whl`
+  与 `dist/plm-3.0.10.tar.gz`。
+- 验证：本轮修改后重新生成四套 `examples/starsky_*`，通过核心、CLI、生成回归、前缀、连接总线、DPR、
+  Qt Generation / Workflow / Frontend 全部回归用例（1 项需要 `PLM_RUN_RTL_SIM=1` 的 VCS 仿真用例按环境条件跳过）、
+  `uv build` + `scripts/check_wheel.py`（独立隔离虚拟环境检查 CLI 与 Qt wheel 冒烟测试）及
+  `git diff --check`；未在本地运行 VCS/DC 综合与仿真。
+
 ## 3.0.9（2026-11-30）
 
 ### 2026-11-30：`serdes` 未使用 `rx_clk` 门控关断、独立 `rx_clk_tree.svg` 与工作区 `flist.f` / `.plm/` 迁移

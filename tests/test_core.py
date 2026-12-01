@@ -673,9 +673,50 @@ class GenerationPlanTests(unittest.TestCase):
             root = Path(td)
             save_workspace_content(root, payload)
             disk_plan = load_generation_plan(root / "config", GenerationOptions())
-
         self.assertEqual(memory_plan.config_hash, disk_plan.config_hash)
         self.assertEqual(memory_plan.generation_key, disk_plan.generation_key)
+
+    def test_default_mode_fallback_and_validation(self):
+        from plm.core.generator import rtl, tb
+
+        payload = valid_payload()
+        payload["controllers"].extend([
+            {"ctrl_id": "1", "ctrl_name": "CtrlB", "max_width": "1"},
+            {"ctrl_id": "2", "ctrl_name": "CtrlC", "max_width": "1"},
+        ])
+        payload["mapping"] = {
+            "lane_count": 2,
+            "rows": [
+                {"mode": "0", "lane0": "0-0", "lane1": "0-1"},
+                {"mode": "1", "lane0": "0-0", "lane1": "1-0"},
+                {"mode": "2", "lane0": "0-0", "lane1": "2-0"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            save_workspace_content(root, payload)
+            cfg = Config(root / "config")  # 3 modes: 0, 1, 2 (mode 3 invalid)
+            dec0 = rtl.gen_decoder(cfg, dpr=False, default_mode=0)
+            dec2 = rtl.gen_decoder(cfg, dpr=False, default_mode=2)
+            self.assertIn("default: begin  // fallback to default mode 0", dec0)
+            self.assertIn("default: begin  // fallback to default mode 2", dec2)
+            mode2_block = dec2.split("            2: begin", 1)[1].split("            end", 1)[0]
+            default_block = dec2.split("            default: begin  // fallback to default mode 2", 1)[1].split("            end", 1)[0]
+            self.assertEqual(default_block, mode2_block)
+            tb2 = tb.gen_tb(cfg, pclk_mode="pclk_as_phy_input", dpr=False, default_mode=2)
+            self.assertIn("invalid mode encoding 3: verify fallback to default mode 2", tb2)
+            self.assertIn("check_mode(2);", tb2)
+
+            with self.assertRaisesRegex(ValueError, "default_mode"):
+                GenerationOptions(default_mode=-1).validated()
+            with self.assertRaisesRegex(ValueError, "default_mode"):
+                GenerationOptions(default_mode=True).validated()
+            with self.assertRaisesRegex(ValueError, "default_mode"):
+                GenerationPlan.build(cfg, GenerationOptions(default_mode=3))
+            self.assertNotEqual(
+                GenerationPlan.build(cfg, GenerationOptions(default_mode=0)).generation_key,
+                GenerationPlan.build(cfg, GenerationOptions(default_mode=2)).generation_key,
+            )
 
     def test_editor_payload_duplicate_errors_keep_both_row_coordinates(self):
         payload = valid_payload()

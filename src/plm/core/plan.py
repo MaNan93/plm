@@ -99,6 +99,10 @@ class GenerationPlan:
             topology_errors.extend(
                 error[0] for error in config.generated_name_errors(options.pclk_mode, options.dpr)
             )
+            if options.default_mode not in config.modes:
+                topology_errors.append(
+                    f"default_mode {options.default_mode} is not in defined modes {config.modes}"
+                )
             if topology_errors:
                 raise ValueError("\n".join(topology_errors))
         return cls(
